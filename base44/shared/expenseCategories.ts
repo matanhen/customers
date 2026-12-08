@@ -167,12 +167,70 @@ export function normalizeItemName(
   return trimmed;
 }
 
+// ── Israel clock ─────────────────────────────────────────────────────────────
+// The app runs on Israel time, but a backend function's clock is UTC. Every
+// date / month / week decision therefore goes through Asia/Jerusalem — without
+// it an expense sent in the evening (or on the first days of a month) lands on
+// the wrong day, the wrong week and even the wrong month.
+const ISRAEL_TZ = 'Asia/Jerusalem';
+
+const HEBREW_MONTHS = [
+  'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
+  'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר',
+];
+
+// The real (Israel) calendar date of a moment, whatever the server's zone is.
+export function getIsraelParts(date = new Date()) {
+  const formatted = new Intl.DateTimeFormat('en-CA', {
+    timeZone: ISRAEL_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date); // YYYY-MM-DD
+  const [year, month, day] = formatted.split('-').map(Number);
+  return { year, month, day };
+}
+
+export function getIsraelDateLabel(date = new Date()) {
+  const { year, month, day } = getIsraelParts(date);
+  return `${day} ב${HEBREW_MONTHS[month - 1]} ${year}`;
+}
+
+// The day range of a financial week, written exactly the way the app's weekly
+// tracker (WeeklyVariableTracker.getRangeLabel) writes it, so the bot's answer
+// and the screen always say the same thing.
+export function getWeekRangeLabel(week, cycleStart = 10, date = new Date()) {
+  const { year, month, day } = getIsraelParts(date);
+
+  // The app anchors the cycle to the month the current cycle started in.
+  let anchorYear = year;
+  let anchorMonth = month;
+  if (cycleStart !== 1 && day < 10) {
+    anchorMonth = month === 1 ? 12 : month - 1;
+    if (month === 1) anchorYear = year - 1;
+  }
+  const monthLabel = HEBREW_MONTHS[anchorMonth - 1];
+  const lastDay = new Date(Date.UTC(anchorYear, anchorMonth, 0)).getUTCDate();
+
+  if (cycleStart === 1) {
+    if (week === 1) return `1-7 ב${monthLabel}`;
+    if (week === 2) return `8-15 ב${monthLabel}`;
+    if (week === 3) return `16-23 ב${monthLabel}`;
+    return `24-${lastDay} ב${monthLabel}`;
+  }
+  if (week === 1) return `10-16 ב${monthLabel}`;
+  if (week === 2) return `17-23 ב${monthLabel}`;
+  if (week === 3) return `24-${lastDay} ב${monthLabel}`;
+  const nextMonthLabel = HEBREW_MONTHS[anchorMonth === 12 ? 0 : anchorMonth];
+  return `1-9 ב${nextMonthLabel}`;
+}
+
 // Financial week, honoring the user's chosen cycle start day
 // (matches WeeklyVariableTracker / ExpenseTracking).
 // cycleStart=10 (default): 10-16 = week1, 17-23 = week2, 24-end = week3, 1-9 = week4
 // cycleStart=1:             1-7 = week1, 8-15 = week2, 16-23 = week3, 24-end = week4
 export function getCurrentFinWeek(date = new Date(), cycleStart = 10) {
-  const day = date.getDate();
+  const day = getIsraelParts(date).day;
   if (cycleStart === 1) {
     if (day >= 1 && day <= 7) return 1;
     if (day >= 8 && day <= 15) return 2;
@@ -186,9 +244,8 @@ export function getCurrentFinWeek(date = new Date(), cycleStart = 10) {
 }
 
 export function getCurrentMonth(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
+  const { year, month } = getIsraelParts(date);
+  return `${year}-${String(month).padStart(2, '0')}`;
 }
 
 // Add amount to a week entry (number | { week1..week4 })

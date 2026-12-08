@@ -1,4 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
+import { getCurrentMonth, getIsraelParts } from '../../shared/expenseCategories.ts';
 
 // Called monthly to roll over credit installment payments to the next month
 Deno.serve(async (req) => {
@@ -8,11 +9,13 @@ Deno.serve(async (req) => {
     // Get all expense tracking records
     const allTracking = await base44.asServiceRole.entities.ExpenseTracking.list('-created_date', 500);
 
-    const now = new Date();
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    // Israel clock — the roll must follow the month the clients actually see.
+    const currentMonth = getCurrentMonth();
     const nextMonth = (() => {
-      const d = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const { year, month } = getIsraelParts();
+      const nextM = month === 12 ? 1 : month + 1;
+      const nextY = month === 12 ? year + 1 : year;
+      return `${nextY}-${String(nextM).padStart(2, '0')}`;
     })();
 
     let processed = 0;

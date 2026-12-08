@@ -7,6 +7,8 @@ import {
   getItemMonthTotal,
   findCategoryKey,
   normalizeItemName,
+  getWeekRangeLabel,
+  getIsraelDateLabel,
   EXPENSE_CATEGORIES,
 } from '../../shared/expenseCategories.ts';
 import { identifyUser } from '../../shared/userIdentification.ts';
@@ -95,9 +97,23 @@ export default async function(req) {
       } catch (e) { /* non-critical — the amount is still recorded below */ }
     }
 
-    const month = getCurrentMonth();
-    // Use the user's own cycle start day so the expense lands in the week the app shows
-    const week = getCurrentFinWeek(new Date(), user.cycle_start_day || 10);
+    // Everything is decided on the Israel clock: the expense always belongs to the
+    // month and the financial week the client sees in the app right now.
+    const now = new Date();
+    const month = getCurrentMonth(now);
+
+    // The client's own monthly cycle (10th or 1st). Read from their account record
+    // when the identified object doesn't carry it, so the week is never guessed.
+    let cycleStart = Number(user.cycle_start_day) || 10;
+    if (!user.cycle_start_day && user.id) {
+      try {
+        const fresh = await base44.asServiceRole.entities.User.get(user.id);
+        if (fresh?.cycle_start_day) cycleStart = Number(fresh.cycle_start_day) || 10;
+      } catch (e) { /* keep the default */ }
+    }
+    const week = getCurrentFinWeek(now, cycleStart);
+    const weekRangeLabel = getWeekRangeLabel(week, cycleStart, now);
+    const todayLabel = getIsraelDateLabel(now);
     const variable = body.expense_type ? body.expense_type === 'variable' : isVariableItem(itemName);
     const categoryKey = findCategoryKey(itemName);
     const categoryLabel = EXPENSE_CATEGORIES.find(c => c.key === categoryKey)?.label || 'שונות';
@@ -173,7 +189,9 @@ export default async function(req) {
       ? '\n\n💡 כדי לראות את ההוצאה במעקב החודשי באפליקציה, יש להיכנס פעם אחת למערכת:\nhttps://customers.matanhen.com'
       : '';
     const confirmationMessage =
-      `ההוצאה תועדה בהצלחה בשבוע ${week} בחודש ${hebrewMonth} ${year} ✅\n\n` +
+      `ההוצאה תועדה בהצלחה ✅\n` +
+      `תאריך: ${todayLabel}\n` +
+      `חודש ${hebrewMonth} ${year} · שבוע ${week} (${weekRangeLabel})\n\n` +
       `סעיף: ${sectionLabel}\n` +
       `סכום: ${amount} ₪\n` +
       budgetLines +
@@ -184,6 +202,8 @@ export default async function(req) {
       success: true,
       month,
       week,
+      week_label: weekRangeLabel,
+      date_label: todayLabel,
       item: itemName,
       amount,
       variable,

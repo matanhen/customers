@@ -119,8 +119,10 @@ export default async function(req) {
     }
 
     // --- Add to tracking ---
-    const month = getCurrentMonth();
-    const week = getCurrentFinWeek();
+    // Israel clock + the client's own monthly cycle, exactly like the app.
+    const now = new Date();
+    const month = getCurrentMonth(now);
+    const week = getCurrentFinWeek(now, Number(clientUser.cycle_start_day) || 10);
     const categoryKey = findCategoryKey(itemName);
     const variable = isVariableItem(itemName);
 

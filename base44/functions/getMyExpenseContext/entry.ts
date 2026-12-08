@@ -3,6 +3,8 @@ import {
   EXPENSE_CATEGORIES,
   getCurrentFinWeek,
   getCurrentMonth,
+  getWeekRangeLabel,
+  getIsraelDateLabel,
 } from '../../shared/expenseCategories.ts';
 import { identifyUser } from '../../shared/userIdentification.ts';
 import { resolveClientIds, resolvePlannedVariable, loadFixedOverrides, computeVariableSpend, loadTrackingForMonth } from '../../shared/expenseBudget.ts';
@@ -23,8 +25,13 @@ export default async function(req) {
     const effectiveUserId = user.id || user.allowed_user_id;
     if (!effectiveUserId) return Response.json({ error: 'משתמש לא זוהה. אנא שלח קוד אישי.' }, { status: 401 });
 
-    const month = getCurrentMonth();
-    const week = getCurrentFinWeek(new Date(), user.cycle_start_day || 10);
+    // Israel clock — the same month/week the app shows the client right now.
+    const now = new Date();
+    const month = getCurrentMonth(now);
+    const cycleStart = Number(user.cycle_start_day) || 10;
+    const week = getCurrentFinWeek(now, cycleStart);
+    const weekRangeLabel = getWeekRangeLabel(week, cycleStart, now);
+    const todayLabel = getIsraelDateLabel(now);
 
     // Every id that holds this client's data (app account + registration records),
     // so a plan saved on one record and expenses on another are both found.
@@ -59,6 +66,8 @@ export default async function(req) {
       },
       month,
       week,
+      week_label: weekRangeLabel,
+      date_label: todayLabel,
       tracking: tracking ? {
         id: tracking.id,
         actual_income: tracking.actual_income || 0,
