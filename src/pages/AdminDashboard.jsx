@@ -341,6 +341,11 @@ export default function AdminDashboard() {
 
   // Merge Users and AllowedUsers - show all allowed users
   const emailKey = (value) => (value || '').toLowerCase().trim();
+  // A deleted user leaves a tombstone (registration record marked deleted). Their
+  // account record can be re-created by the platform — it must never come back.
+  const deletedEmails = new Set(
+    allowedUsers.filter(a => a.is_deleted).map(a => emailKey(a.email)).filter(Boolean)
+  );
   const userEmails = new Set(allUsers.map(u => emailKey(u.email)));
   const seenAllowedEmails = new Set();
   const allowedUsersNotInSystem = allowedUsers
@@ -362,7 +367,10 @@ export default function AdminDashboard() {
       created_date: au.created_date
     }));
 
-  const combinedUsers = [...allUsers, ...allowedUsersNotInSystem].sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
+  const combinedUsers = [
+    ...allUsers.filter(u => !deletedEmails.has(emailKey(u.email))),
+    ...allowedUsersNotInSystem,
+  ].sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
 
   // Anyone who is not an advisor or an admin is a client — this keeps the
   // counts adding up even for older records saved without a user type.
@@ -407,13 +415,16 @@ export default function AdminDashboard() {
     displayedUsers = displayedUsers.filter(u => u.user_type === 'client' && advisorKeyOfClient(u) === advisorFilter);
   }
 
-  const isClientView = userFilter === 'clients' || userFilter === 'unassigned' || advisorFilter !== 'all';
-
   // Then apply search filter
   const filteredUsers = displayedUsers.filter(u =>
     u.full_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
     u.email?.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  // Clients can be selected for bulk assign / bulk delete in every view
+  const isClientRow = (u) => u.user_type !== 'advisor' && u.user_type !== 'admin';
+  const selectableUsers = filteredUsers.filter(isClientRow);
+  const showCheckboxes = selectableUsers.length > 0;
 
   const handleChangeUserType = async (userId, allowedUserId, newType, userEmail) => {
     try {
@@ -524,7 +535,7 @@ export default function AdminDashboard() {
     setBulkAssigning(true);
     const selectedAdvisorUser = advisors.find(a => a.id === bulkAdvisor);
     for (const clientId of selectedClients) {
-      const client = filteredUsers.find(u => u.id === clientId);
+      const client = combinedUsers.find(u => u.id === clientId);
       if (!client) continue;
       const existing = getClientAssignment(client);
       if (existing) await base44.entities.ClientAdvisorAssignment.delete(existing.id);
@@ -548,7 +559,7 @@ export default function AdminDashboard() {
     setBulkDeleting(true);
     const failedEmails = [];
     for (const clientId of selectedClients) {
-      const client = filteredUsers.find(u => u.id === clientId);
+      const client = combinedUsers.find(u => u.id === clientId);
       if (!client) continue;
       try {
         // Same server-side deletion as the single-user action
@@ -855,7 +866,7 @@ export default function AdminDashboard() {
               {userFilter === 'admins' && `מנהלים (${filteredUsers.length})`}
               {userFilter === 'unassigned' && `לקוחות ללא יועץ (${filteredUsers.length})`}
             </div>
-            {isClientView && selectedClients.size > 0 && (
+            {selectedClients.size > 0 && (
               <div className="flex gap-2">
                 <Button
                   onClick={() => setShowBulkAssignDialog(true)}
@@ -880,15 +891,15 @@ export default function AdminDashboard() {
             <Table>
               <TableHeader>
                 <TableRow className="bg-slate-50/50">
-                  {isClientView && (
+                  {showCheckboxes && (
                     <TableHead className="w-10">
                       <input
                         type="checkbox"
                         className="w-4 h-4 rounded cursor-pointer"
-                        checked={filteredUsers.length > 0 && filteredUsers.every(u => selectedClients.has(u.id))}
+                        checked={selectableUsers.length > 0 && selectableUsers.every(u => selectedClients.has(u.id))}
                         onChange={(e) => {
                           if (e.target.checked) {
-                            setSelectedClients(new Set(filteredUsers.map(u => u.id)));
+                            setSelectedClients(new Set(selectableUsers.map(u => u.id)));
                           } else {
                             setSelectedClients(new Set());
                           }
@@ -908,19 +919,21 @@ export default function AdminDashboard() {
               <TableBody>
                 {filteredUsers.map((u) => (
                   <TableRow key={u.id} className="hover:bg-slate-50/50 transition-colors">
-                    {isClientView && (
+                    {showCheckboxes && (
                       <TableCell>
-                        <input
-                          type="checkbox"
-                          className="w-4 h-4 rounded cursor-pointer"
-                          checked={selectedClients.has(u.id)}
-                          onChange={(e) => {
-                            const next = new Set(selectedClients);
-                            if (e.target.checked) next.add(u.id);
-                            else next.delete(u.id);
-                            setSelectedClients(next);
-                          }}
-                        />
+                        {isClientRow(u) && (
+                          <input
+                            type="checkbox"
+                            className="w-4 h-4 rounded cursor-pointer"
+                            checked={selectedClients.has(u.id)}
+                            onChange={(e) => {
+                              const next = new Set(selectedClients);
+                              if (e.target.checked) next.add(u.id);
+                              else next.delete(u.id);
+                              setSelectedClients(next);
+                            }}
+                          />
+                        )}
                       </TableCell>
                     )}
                     <TableCell className="font-semibold text-slate-800">

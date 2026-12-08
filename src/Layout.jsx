@@ -134,9 +134,16 @@ export default function Layout({ children }) {
         } catch (e) { /* storage full */ }
         setIsLoading(false);
 
-        // Background sync: check if AllowedUser changed role
+        // Background sync: the registration record decides who may be in the app.
+        // No active record (never registered, or deleted) → no access at all.
         try {
-          const allowedUsers = await base44.entities.AllowedUser.filter({ email: currentUser.email });
+          const allowedUsers = (await base44.entities.AllowedUser.filter({ email: currentUser.email }))
+            .filter(a => !a.is_deleted);
+          if (allowedUsers.length === 0 && currentUser.role !== 'admin') {
+            sessionStorage.removeItem('currentUser');
+            setIsUnauthorized(true);
+            return;
+          }
           const allowedUserType = allowedUsers[0]?.user_type;
           if (allowedUserType && allowedUserType !== currentUser.user_type) {
             await base44.entities.User.update(currentUser.id, { user_type: allowedUserType });
@@ -166,6 +173,13 @@ export default function Layout({ children }) {
       
       // Found in AllowedUser - update user_type
       const allowedUser = allowedUsers[0];
+      // Only client / advisor / admin may use the app
+      const allowedType = allowedUser.user_type || 'client';
+      if (!['client', 'advisor', 'admin'].includes(allowedType)) {
+        setIsUnauthorized(true);
+        setIsLoading(false);
+        return;
+      }
       try {
         await base44.entities.User.update(currentUser.id, { 
           user_type: allowedUser.user_type,

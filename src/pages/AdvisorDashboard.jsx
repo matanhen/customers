@@ -65,19 +65,12 @@ export default function AdvisorDashboard() {
   const isAdvisor = user?.user_type === 'advisor';
   const isAdmin = user?.user_type === 'admin';
 
-  // Get assignments - admin gets all, advisor gets only their assignments
+  // Get assignments - every advisor and admin sees the full picture
   const { data: assignments = [], isLoading: loadingAssignments, error: assignmentsError } = useQuery({
-    queryKey: ['advisorAssignments', user?.id, isAdmin],
+    queryKey: ['advisorAssignments', user?.id],
     queryFn: async () => {
       try {
-        const allAssignments = await base44.entities.ClientAdvisorAssignment.list('-created_date', 1000);
-        if (isAdmin) {
-          return allAssignments;
-        }
-        const myEmail = (user?.email || '').toLowerCase().trim();
-        return allAssignments.filter(a =>
-          a.advisor_id === user?.id || (a.advisor_email || '').toLowerCase().trim() === myEmail
-        );
+        return await base44.entities.ClientAdvisorAssignment.list('-created_date', 1000);
       } catch (error) {
         console.error('Error loading assignments:', error);
         return [];
@@ -175,7 +168,7 @@ export default function AdvisorDashboard() {
   // the backend function — these have personal_code and phone.
   const advisorDetailUsers = isAdvisor
     ? advisorClientDetails
-        .filter(c => c.id)
+        .filter(c => c.email)
         .map(c => enrichWithLoginDates({
           id: c.id,
           email: c.email,
@@ -187,7 +180,17 @@ export default function AdvisorDashboard() {
         }))
     : [];
 
-  const combinedUsers = [...allUsers.map(enrichWithLoginDates), ...advisorDetailUsers, ...allowedUsersNotInSystem];
+  // Deleted clients leave a tombstone (registration record marked deleted) — a
+  // re-created account record must never bring them back to any list.
+  const deletedEmails = new Set(
+    allowedUsers.filter(a => a.is_deleted).map(a => emailKey(a.email)).filter(Boolean)
+  );
+
+  const combinedUsers = [
+    ...allUsers.filter(u => !deletedEmails.has(emailKey(u.email))).map(enrichWithLoginDates),
+    ...advisorDetailUsers,
+    ...allowedUsersNotInSystem,
+  ];
 
   // Helper: dedupe by email
   const dedupeByEmail = (arr) => {
@@ -216,10 +219,8 @@ export default function AdvisorDashboard() {
     );
   };
 
-  // For non-admin advisors: show only their assigned clients in 'all'
-  const clients = isAdmin
-    ? allClients
-    : dedupeByEmail(assignments.map(clientForAssignment).filter(Boolean));
+  // Every advisor sees all clients in the system, whatever the assignment
+  const clients = allClients;
 
   // Advisors/admins come from the live data — every assignee that actually has
   // clients appears, including clients assigned to a system admin.

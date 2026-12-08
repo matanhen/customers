@@ -151,35 +151,23 @@ export default async function(req) {
       }
     }
 
-    // The registration record is only removed when the client has no data at
-    // all — otherwise it stays as the anchor that keeps their data reachable.
-    let hasData = false;
-    if (anchorId) {
-      hasData = await clientHasData(base44, [anchorId]);
-    }
+    // The registration record is NEVER removed: it stays as a tombstone marked
+    // deleted, so the client grants no access, keeps their data reachable and
+    // can never register again — this is what makes a deletion permanent.
     for (const id of allowedIds) {
-      // The anchor stays only as a holder for the client's history, but it is
-      // marked deleted so it grants no access and never returns to any list.
-      if (hasData && id === anchorId) {
-        try {
-          await base44.asServiceRole.entities.AllowedUser.update(id, {
-            is_deleted: true,
-            phone: '',
-            personal_code: '',
-          });
-          deleted.allowed_users++;
-        } catch (e) {
-          errors.push('רשומת הרשמה: ' + e.message);
-        }
-        continue;
-      }
       try {
-        await base44.asServiceRole.entities.AllowedUser.delete(id);
+        await base44.asServiceRole.entities.AllowedUser.update(id, {
+          is_deleted: true,
+          phone: '',
+          personal_code: '',
+        });
         deleted.allowed_users++;
       } catch (e) {
         errors.push('רשומת הרשמה: ' + e.message);
       }
     }
+
+    const hasData = anchorId ? await clientHasData(base44, [anchorId]) : false;
 
     return Response.json({ success: errors.length === 0, deleted, preserved_data: preserved, data_anchor_kept: hasData, errors });
   } catch (error) {
