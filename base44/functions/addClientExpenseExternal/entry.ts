@@ -3,7 +3,7 @@ import { secrets } from 'base44:runtime';
 import {
   EXPENSE_CATEGORIES,
   isVariableItem,
-  getCurrentMonth,
+  getFinMonth,
   getCurrentFinWeek,
   addAmountToWeek,
   getItemMonthTotal,
@@ -121,8 +121,9 @@ export default async function(req) {
     // --- Add to tracking ---
     // Israel clock + the client's own monthly cycle, exactly like the app.
     const now = new Date();
-    const month = getCurrentMonth(now);
-    const week = getCurrentFinWeek(now, Number(clientUser.cycle_start_day) || 10);
+    const cycleStart = Number(clientUser.cycle_start_day) || 10;
+    const month = getFinMonth(now, cycleStart);
+    const week = getCurrentFinWeek(now, cycleStart);
     const categoryKey = findCategoryKey(itemName);
     const variable = isVariableItem(itemName);
 

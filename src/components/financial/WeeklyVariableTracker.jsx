@@ -65,10 +65,15 @@ export default function WeeklyVariableTracker({
   selectedWeek,
   onWeekChange,
   cycleStart = 10,
+  displayDate = null,
 }) {
   const { finYear, finMonth, currentWeek: currentRealWeek } = getFinMonthAnchor(cycleStart);
 
-  const rangeLabel = getRangeLabel(selectedWeek, finYear, finMonth, cycleStart);
+  // Week ranges are labelled by the month the page is showing, so a record always
+  // describes its own cycle (e.g. November: week 4 = 1-9 בדצמבר).
+  const labelYear = displayDate ? displayDate.getFullYear() : finYear;
+  const labelMonth = displayDate ? displayDate.getMonth() : finMonth;
+  const rangeLabel = getRangeLabel(selectedWeek, labelYear, labelMonth, cycleStart);
   const weeklyBudget = plannedVariable / 4;
 
   const spentThisWeek = Number(weeklyTotals[`week${selectedWeek}`]) || 0;

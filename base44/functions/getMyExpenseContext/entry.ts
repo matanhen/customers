@@ -2,7 +2,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.52';
 import {
   EXPENSE_CATEGORIES,
   getCurrentFinWeek,
-  getCurrentMonth,
+  getFinMonth,
   getWeekRangeLabel,
   getIsraelDateLabel,
 } from '../../shared/expenseCategories.ts';
@@ -27,8 +27,9 @@ export default async function(req) {
 
     // Israel clock — the same month/week the app shows the client right now.
     const now = new Date();
-    const month = getCurrentMonth(now);
     const cycleStart = Number(user.cycle_start_day) || 10;
+    // Financial month (cycle month) — matches the record the app shows right now.
+    const month = getFinMonth(now, cycleStart);
     const week = getCurrentFinWeek(now, cycleStart);
     const weekRangeLabel = getWeekRangeLabel(week, cycleStart, now);
     const todayLabel = getIsraelDateLabel(now);

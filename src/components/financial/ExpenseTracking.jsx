@@ -43,7 +43,13 @@ const totalsOf = (fixedExpenses) => {
 };
 
 export default function ExpenseTracking({ userId }) {
-  const [currentDate, setCurrentDate] = useState(new Date());
+  // Open on the client's FINANCIAL month (the month their cycle started in) — on
+  // days 1-9 of a 10th-of-month cycle that is still the previous month, which is
+  // where their current expenses are.
+  const [currentDate, setCurrentDate] = useState(() => {
+    const { finYear, finMonth } = getFinMonthAnchor();
+    return new Date(finYear, finMonth, 1);
+  });
   const [showPDFImportDialog, setShowPDFImportDialog] = useState(false);
   const [showImageImportDialog, setShowImageImportDialog] = useState(false);
   const [showCreditDialog, setShowCreditDialog] = useState(false);
@@ -194,6 +200,20 @@ export default function ExpenseTracking({ userId }) {
   // 10 = default cycle (weeks: 10-16, 17-23, 24-end, 1-9 next month)
   // 1  = alternative cycle (weeks: 1-7, 8-15, 16-23, 24-end - same calendar month)
   const cycleStart = targetUser?.cycle_start_day || 10;
+
+  // The real dates this monthly record covers, so the month on screen is never
+  // mistaken for a calendar month (e.g. November = 10.11 – 9.12).
+  const cycleRangeText = (() => {
+    const year = currentDate.getFullYear();
+    const month = currentDate.getMonth();
+    const monthLabel = format(currentDate, 'MMMM', { locale: he });
+    if (cycleStart === 1) {
+      const lastDay = new Date(year, month + 1, 0).getDate();
+      return `1–${lastDay} ב${monthLabel}`;
+    }
+    const nextLabel = format(new Date(year, month + 1, 1), 'MMMM', { locale: he });
+    return `10 ב${monthLabel} – 9 ב${nextLabel}`;
+  })();
 
   const currentTracking = allTracking.find(t => t.month === currentMonth);
   const currentPlan = monthlyPlans.find(p => p.month === currentMonth);
@@ -355,7 +375,9 @@ export default function ExpenseTracking({ userId }) {
   // week to the real current week of that cycle.
   useEffect(() => {
     if (targetUser !== undefined) {
-      setSelectedWeek(getFinMonthAnchor(cycleStart).currentWeek);
+      const anchor = getFinMonthAnchor(cycleStart);
+      setCurrentDate(new Date(anchor.finYear, anchor.finMonth, 1));
+      setSelectedWeek(anchor.currentWeek);
     }
   }, [cycleStart, targetUser]);
 
@@ -770,9 +792,14 @@ export default function ExpenseTracking({ userId }) {
             <Button variant="ghost" size="icon" onClick={() => setCurrentDate(prev => addMonths(prev, 1))}>
               <ChevronRight className="w-5 h-5" />
             </Button>
-            <h2 className="text-base md:text-xl font-bold text-[#105330]">
-              מעקב הוצאות - {format(currentDate, 'MMMM yyyy', { locale: he })}
-            </h2>
+            <div className="text-center">
+              <h2 className="text-base md:text-xl font-bold text-[#105330]">
+                מעקב הוצאות - {format(currentDate, 'MMMM yyyy', { locale: he })}
+              </h2>
+              <p className="text-[11px] md:text-xs text-slate-500 mt-0.5">
+                מעגל חודשי: {cycleRangeText}
+              </p>
+            </div>
             <Button variant="ghost" size="icon" onClick={() => setCurrentDate(prev => subMonths(prev, 1))}>
               <ChevronLeft className="w-5 h-5" />
             </Button>
@@ -820,6 +847,7 @@ export default function ExpenseTracking({ userId }) {
         selectedWeek={selectedWeek}
         onWeekChange={setSelectedWeek}
         cycleStart={cycleStart}
+        displayDate={currentDate}
       />
 
       {/* Actual Income + Credit Payments — side by side on desktop */}

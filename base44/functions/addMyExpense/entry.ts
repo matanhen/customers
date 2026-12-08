@@ -1,7 +1,7 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.44';
 import {
   isVariableItem,
-  getCurrentMonth,
+  getFinMonth,
   getCurrentFinWeek,
   addAmountToWeek,
   getItemMonthTotal,
@@ -100,7 +100,6 @@ export default async function(req) {
     // Everything is decided on the Israel clock: the expense always belongs to the
     // month and the financial week the client sees in the app right now.
     const now = new Date();
-    const month = getCurrentMonth(now);
 
     // The client's own monthly cycle (10th or 1st). Read from their account record
     // when the identified object doesn't carry it, so the week is never guessed.
@@ -111,6 +110,9 @@ export default async function(req) {
         if (fresh?.cycle_start_day) cycleStart = Number(fresh.cycle_start_day) || 10;
       } catch (e) { /* keep the default */ }
     }
+    // The financial month (cycle month) — on days 1-9 with a 10th-of-month cycle the
+    // expense still belongs to the previous month's record, week 4.
+    const month = getFinMonth(now, cycleStart);
     const week = getCurrentFinWeek(now, cycleStart);
     const weekRangeLabel = getWeekRangeLabel(week, cycleStart, now);
     const todayLabel = getIsraelDateLabel(now);

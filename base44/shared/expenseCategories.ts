@@ -248,6 +248,21 @@ export function getCurrentMonth(date = new Date()) {
   return `${year}-${String(month).padStart(2, '0')}`;
 }
 
+// The FINANCIAL month a moment belongs to — the month the client's cycle started in.
+// With the default 10th-of-month cycle, days 1-9 are still week 4 of the previous
+// month's record (e.g. 1-8.12 belong to the November cycle), exactly like the app's
+// getFinMonthAnchor / WeeklyVariableTracker. Using the calendar month here is what
+// made expenses sent at the start of a month land in the "next" month's record.
+export function getFinMonth(date = new Date(), cycleStart = 10) {
+  const { year, month, day } = getIsraelParts(date);
+  if (cycleStart === 1 || day >= cycleStart) {
+    return `${year}-${String(month).padStart(2, '0')}`;
+  }
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevYear = month === 1 ? year - 1 : year;
+  return `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+}
+
 // Add amount to a week entry (number | { week1..week4 })
 export function addAmountToWeek(entry, week, amount) {
   const base = typeof entry === 'number'
