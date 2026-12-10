@@ -5,6 +5,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 
+// Keeps the screen from spinning forever if the request stalls.
+const withTimeout = (promise, ms) => Promise.race([
+  promise,
+  new Promise((_, reject) => setTimeout(
+    () => reject(new Error('העיבוד ארך יותר מ-4 דקות. נסה שוב, ואם הקובץ גדול פצל אותו לשניים.')),
+    ms,
+  )),
+]);
+
 export default function PhoneBulkUpdate() {
   const [file, setFile] = useState(null);
   const [processing, setProcessing] = useState(false);
@@ -36,7 +45,10 @@ export default function PhoneBulkUpdate() {
       const uploadRes = await base44.integrations.Core.UploadPublicFile({ file });
       const fileUrl = uploadRes.file_url;
 
-      const res = await base44.functions.invoke('updatePhonesFromPDF', { file_url: fileUrl });
+      const res = await withTimeout(
+        base44.functions.invoke('updatePhonesFromPDF', { file_url: fileUrl }),
+        240000,
+      );
       if (res.data?.error) {
         setError(res.data.error);
       } else {

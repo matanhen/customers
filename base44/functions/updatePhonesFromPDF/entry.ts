@@ -17,6 +17,19 @@ async function withRetry(fn, retries = 5, baseDelay = 600) {
   }
 }
 
+// Reads every page of an entity (a single list call caps at 500 records).
+async function listAll(entity) {
+  const PAGE = 500;
+  const all = [];
+  for (let skip = 0; skip < 20000; skip += PAGE) {
+    const page = await entity.list('-created_date', PAGE, skip);
+    const items = Array.isArray(page) ? page : (page?.items || []);
+    all.push(...items);
+    if (items.length < PAGE) break;
+  }
+  return all;
+}
+
 // Updates phone numbers, names, AND advisor assignments for existing users by matching
 // emails from a PDF file. The PDF has 4 columns: שם מלא, טלפון, דואר אלקטרוני, יועץ אחראי.
 // Admin-only function.
@@ -70,9 +83,9 @@ export default async function(req) {
 
     // Get all users, allowed users, and assignments.
     // Use base44.entities (bypasses RLS for admin user) instead of asServiceRole.
-    const allUsers = await base44.entities.User.list('-created_date', 500);
-    const allAllowed = await base44.entities.AllowedUser.list('-created_date', 500);
-    const allAssignments = await base44.entities.ClientAdvisorAssignment.list('-created_date', 500);
+    const allUsers = await listAll(base44.entities.User);
+    const allAllowed = await listAll(base44.entities.AllowedUser);
+    const allAssignments = await listAll(base44.entities.ClientAdvisorAssignment);
 
     // Build advisor lookup by name and email.
     // Known advisors: ניק קרישנוביץ, איתי בסטיקר, ניב דוד
@@ -101,79 +114,92 @@ export default async function(req) {
     const results = [];
     const notFoundClients = [];
 
-    for (const contact of contacts) {
+    const processContact = async (contact) => {
       if (!contact.email || !contact.phone) {
-        failed++;
-        results.push({ email: contact.email || '', name: contact.name || '', phone: contact.phone || '', status: 'failed', error: 'חסר אימייל או טלפון' });
-        continue;
+        return { email: contact.email || '', name: contact.name || '', phone: contact.phone || '', status: 'failed', error: 'חסר אימייל או טלפון' };
       }
       const email = fixScrambledEmail(contact.email).toLowerCase().trim();
       const phone = normalizePhone(contact.phone);
       const name = (contact.name || '').trim();
 
-      try {
-        const userRecord = allUsers.find(u => u.email?.toLowerCase() === email);
-        const allowedRecord = allAllowed.find(a => a.email?.toLowerCase() === email);
+      const userRecord = allUsers.find(u => u.email?.toLowerCase() === email);
+      const allowedRecord = allAllowed.find(a => a.email?.toLowerCase() === email);
 
-        if (userRecord || allowedRecord) {
-          // Update User entity if exists
-          if (userRecord) {
-            const updateData = { phone };
-            if (name) {
-              updateData.full_name = name;
-              updateData.custom_name = name;
-            }
-            await withRetry(() => base44.entities.User.update(userRecord.id, updateData));
-          }
-          // Update AllowedUser entity if exists
-          if (allowedRecord) {
-            const allowedUpdate = { phone };
-            if (name) allowedUpdate.full_name = name;
-            await withRetry(() => base44.entities.AllowedUser.update(allowedRecord.id, allowedUpdate));
-          }
-
-          // Update advisor assignment if advisor info provided
-          const advisor = findAdvisor(contact.advisor_name);
-          if (advisor && userRecord) {
-            const existingAssignment = allAssignments.find(a =>
-              a.client_id === userRecord.id ||
-              (a.client_email && a.client_email.toLowerCase() === email)
-            );
-            if (existingAssignment && existingAssignment.advisor_id !== advisor.id) {
-              // Reassign to new advisor
-              await withRetry(() => base44.entities.ClientAdvisorAssignment.update(existingAssignment.id, {
-                advisor_id: advisor.id,
-                advisor_email: advisor.email,
-              }));
-              advisorsUpdated++;
-            } else if (!existingAssignment) {
-              // Create new assignment
-              await withRetry(() => base44.entities.ClientAdvisorAssignment.create({
-                client_id: userRecord.id,
-                client_email: email,
-                client_name: name || userRecord.full_name || '',
-                advisor_id: advisor.id,
-                advisor_email: advisor.email,
-              }));
-              advisorsUpdated++;
-            }
-          }
-
-          updated++;
-          results.push({ email, phone, name, status: 'updated', advisor: advisor ? (advisor.custom_name || advisor.full_name) : (contact.advisor_name || '') });
-        } else {
-          notFound++;
-          notFoundClients.push({ email, phone, name, advisor_name: contact.advisor_name || '' });
-          results.push({ email, phone, name, status: 'not_found' });
-        }
-      } catch (e) {
-        failed++;
-        console.error('Failed to update contact', email, e.message);
-        results.push({ email, phone, name, status: 'failed', error: e.message });
+      if (!userRecord && !allowedRecord) {
+        return { email, phone, name, status: 'not_found', advisor_name: contact.advisor_name || '' };
       }
 
-      // Small stagger between contacts to avoid bursting the platform's write rate limit.
-      await sleep(120);
+      if (userRecord) {
+        const updateData = { phone };
+        if (name) {
+          updateData.full_name = name;
+          updateData.custom_name = name;
+        }
+        await withRetry(() => base44.entities.User.update(userRecord.id, updateData));
+      }
+      if (allowedRecord) {
+        const allowedUpdate = { phone };
+        if (name) allowedUpdate.full_name = name;
+        await withRetry(() => base44.entities.AllowedUser.update(allowedRecord.id, allowedUpdate));
+      }
+
+      const advisor = findAdvisor(contact.advisor_name);
+      let reassigned = false;
+      if (advisor && userRecord) {
+        const existingAssignment = allAssignments.find(a =>
+          a.client_id === userRecord.id ||
+          (a.client_email && a.client_email.toLowerCase() === email)
+        );
+        if (existingAssignment && existingAssignment.advisor_id !== advisor.id) {
+          await withRetry(() => base44.entities.ClientAdvisorAssignment.update(existingAssignment.id, {
+            advisor_id: advisor.id,
+            advisor_email: advisor.email,
+          }));
+          reassigned = true;
+        } else if (!existingAssignment) {
+          await withRetry(() => base44.entities.ClientAdvisorAssignment.create({
+            client_id: userRecord.id,
+            client_email: email,
+            client_name: name || userRecord.full_name || '',
+            advisor_id: advisor.id,
+            advisor_email: advisor.email,
+          }));
+          reassigned = true;
+        }
+      }
+
+      return {
+        email, phone, name, status: 'updated', reassigned,
+        advisor: advisor ? (advisor.custom_name || advisor.full_name) : (contact.advisor_name || ''),
+      };
+    };
+
+    // Contacts are processed in small parallel batches, so even a large PDF
+    // finishes well inside the request time limit.
+    const BATCH = 6;
+    for (let i = 0; i < contacts.length; i += BATCH) {
+      const settled = await Promise.allSettled(contacts.slice(i, i + BATCH).map(processContact));
+      settled.forEach((outcome, index) => {
+        const contact = contacts[i + index];
+        if (outcome.status === 'fulfilled') {
+          const row = outcome.value;
+          if (row.status === 'updated') {
+            updated++;
+            if (row.reassigned) advisorsUpdated++;
+          } else if (row.status === 'not_found') {
+            notFound++;
+            notFoundClients.push({ email: row.email, phone: row.phone, name: row.name, advisor_name: row.advisor_name });
+          } else {
+            failed++;
+          }
+          results.push(row);
+        } else {
+          failed++;
+          const message = outcome.reason?.message || 'שגיאה';
+          console.error('Failed to update contact', contact?.email, message);
+          results.push({ email: contact?.email || '', name: contact?.name || '', phone: contact?.phone || '', status: 'failed', error: message });
+        }
+      });
     }
 
     return Response.json({
