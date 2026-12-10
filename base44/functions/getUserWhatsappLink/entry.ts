@@ -62,8 +62,10 @@ export default async function (req) {
     const personalCode = (ensured.personal_code || '').toUpperCase();
 
     const { phone, activationCode } = await resolveWhatsappConnect(base44);
-    if (!phone) {
-      return Response.json({ error: 'WhatsApp number unavailable' }, { status: 500 });
+    if (!phone || !activationCode) {
+      // Without a live activation code the link would be rejected by the
+      // platform with "code not found", so never hand out a broken link.
+      return Response.json({ error: 'לא ניתן להפיק קישור חיבור כרגע. נסה שוב בעוד רגע.' }, { status: 503 });
     }
 
     const link = buildDirectWhatsappLink(phone, activationCode, personalCode);

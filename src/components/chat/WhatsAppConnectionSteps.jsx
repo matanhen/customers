@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { Button } from '@/components/ui/button';
 
-export default function WhatsAppConnectionSteps({ personalCode, link }) {
+export default function WhatsAppConnectionSteps({ personalCode, link, onRefresh }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const openWhatsApp = () => {
@@ -37,6 +37,11 @@ export default function WhatsAppConnectionSteps({ personalCode, link }) {
       <p className="select-text rounded-lg border bg-muted p-3 font-mono text-lg" dir="rtl">קוד אישי : <span dir="ltr">{personalCode}</span></p>
       <Button onClick={copyCode} className="w-full bg-blue-600 hover:bg-blue-700 text-white">{copied ? 'הועתק, יש להדביק בשיחה עם הבוט' : 'העתק קוד אישי'}</Button>
     </div>
+    {onRefresh && <div className="space-y-3">
+      <h2 className="font-semibold">3. אם הקישור לא עבד</h2>
+      <p className="text-sm text-muted-foreground">הקישור האישי מכיל קוד הפעלה חד-פעמי שתקף לזמן קצר. לחץ כאן כדי להפיק קישור חדש, ואז שלח את ההודעה מיד.</p>
+      <Button variant="outline" onClick={onRefresh} className="w-full">הפק קישור חדש</Button>
+    </div>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </div>;
 }

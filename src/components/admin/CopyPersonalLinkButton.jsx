@@ -41,7 +41,7 @@ export default function CopyPersonalLinkButton({ client, className = '' }) {
       type="button"
       onClick={handleCopy}
       disabled={state === 'loading'}
-      title="העתקת קישור ישיר לשיחת הוואטסאפ של הלקוח"
+      title="העתקת קישור ישיר לוואטסאפ של הלקוח — יש לשלוח וללחוץ עליו מיד, הקישור תקף לזמן קצר"
       className={`inline-flex items-center gap-1 text-blue-700 hover:text-blue-800 text-xs font-medium bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-md transition-colors disabled:opacity-50 ${className}`}
     >
       {state === 'loading' ? (
