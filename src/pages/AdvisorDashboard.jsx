@@ -82,47 +82,18 @@ export default function AdvisorDashboard() {
     refetchOnWindowFocus: false,
   });
 
-  // Get all users to match with assignments
-  const { data: allUsers = [], isLoading: loadingUsers, error: usersError } = useQuery({
-    queryKey: ['allUsersForAdvisor'],
-    queryFn: async () => {
-      try {
-        return await base44.entities.User.list('-created_date', 1000);
-      } catch (error) {
-        console.error('Error loading users:', error);
-        return [];
-      }
-    },
-    enabled: !!user?.id,
-    staleTime: 3 * 60 * 1000,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
-  });
-
-  // Get allowed users that haven't logged in yet
-  const { data: allowedUsers = [], isLoading: loadingAllowed, error: allowedError } = useQuery({
-    queryKey: ['allowedUsersForAdvisor'],
-    queryFn: async () => {
-      try {
-        return await base44.entities.AllowedUser.list('-created_date', 1000);
-      } catch (error) {
-        console.error('Error loading allowed users:', error);
-        return [];
-      }
-    },
-    enabled: !!user?.id,
-    staleTime: 5 * 60 * 1000,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
-  });
-
-  // Get client details (personal_code, phone) via backend function.
-  // Advisors can't read User entities directly (RLS blocks User.list).
-  const { data: advisorClientDetails = [] } = useQuery({
-    queryKey: ['advisorClientDetails', user?.id],
+  // The full client directory comes from the backend (service role), so every
+  // advisor and admin sees ALL clients — never only the assigned ones.
+  const { data: directory = { clients: [], advisors: [], deleted_emails: [] }, isLoading: loadingDirectory, error: directoryError } = useQuery({
+    queryKey: ['advisorClientDirectory', user?.id],
     queryFn: async () => {
       const res = await base44.functions.invoke('getAdvisorClients', {});
-      return res?.data?.clients || [];
+      if (res?.data?.error) throw new Error(res.data.error);
+      return {
+        clients: res?.data?.clients || [],
+        advisors: res?.data?.advisors || [],
+        deleted_emails: res?.data?.deleted_emails || [],
+      };
     },
     enabled: !!user?.id && (isAdvisor || isAdmin),
     staleTime: 3 * 60 * 1000,
@@ -130,8 +101,8 @@ export default function AdvisorDashboard() {
     refetchOnWindowFocus: false,
   });
 
-  const isLoading = loadingAssignments || loadingUsers || loadingAllowed;
-  const hasError = assignmentsError || usersError || allowedError;
+  const isLoading = loadingAssignments || loadingDirectory;
+  const hasError = assignmentsError || directoryError;
 
   // Build email -> assignment map for login dates (source of truth for all admins)
   const assignmentByEmail = {};
@@ -139,58 +110,21 @@ export default function AdvisorDashboard() {
     if (a.client_email) assignmentByEmail[a.client_email.toLowerCase()] = a;
   }
 
-  // Merge Users and AllowedUsers - create combined list
   const emailKey = (value) => (value || '').toLowerCase().trim();
-  const userEmails = new Set(allUsers.map(u => emailKey(u.email)));
-  const allowedUsersNotInSystem = allowedUsers
-    .filter(au => !userEmails.has(emailKey(au.email)))
-    .map(au => ({
-      id: au.id,
-      email: au.email,
-      full_name: au.full_name,
-      user_type: au.user_type,
-      phone: au.phone || '',
-      personal_code: au.personal_code || '',
-      created_date: au.created_date
-    }));
 
-  // Enrich all users with login dates from assignments (shared across all advisors/admins)
-  const enrichWithLoginDates = (user) => {
-    const a = assignmentByEmail[user.email?.toLowerCase()];
+  // Enrich a client row with login dates from assignments (shared across all advisors/admins)
+  const enrichWithLoginDates = (row) => {
+    const a = assignmentByEmail[row.email?.toLowerCase()];
     return {
-      ...user,
+      ...row,
       first_login_date: a?.first_login_date || null,
-      last_login_date: a?.last_login_date || user.last_login_date || null,
+      last_login_date: a?.last_login_date || row.last_login_date || null,
     };
   };
 
-  // For advisors: allUsers is empty (RLS), so merge registered clients from
-  // the backend function — these have personal_code and phone.
-  const advisorDetailUsers = isAdvisor
-    ? advisorClientDetails
-        .filter(c => c.email)
-        .map(c => enrichWithLoginDates({
-          id: c.id,
-          email: c.email,
-          full_name: c.full_name,
-          custom_name: c.custom_name,
-          phone: c.phone,
-          personal_code: (c.personal_code || '').toUpperCase(),
-          user_type: 'client',
-        }))
-    : [];
-
   // Deleted clients leave a tombstone (registration record marked deleted) — a
   // re-created account record must never bring them back to any list.
-  const deletedEmails = new Set(
-    allowedUsers.filter(a => a.is_deleted).map(a => emailKey(a.email)).filter(Boolean)
-  );
-
-  const combinedUsers = [
-    ...allUsers.filter(u => !deletedEmails.has(emailKey(u.email))).map(enrichWithLoginDates),
-    ...advisorDetailUsers,
-    ...allowedUsersNotInSystem,
-  ];
+  const deletedEmails = new Set((directory.deleted_emails || []).map(emailKey).filter(Boolean));
 
   // Helper: dedupe by email
   const dedupeByEmail = (arr) => {
@@ -203,30 +137,45 @@ export default function AdvisorDashboard() {
     });
   };
 
-  // All clients (deduped)
-  const allClients = dedupeByEmail(combinedUsers.filter(u => u.user_type === 'client'));
+  // Every client in the system, from the backend directory (service role)
+  const serverClients = (directory.clients || [])
+    .filter(c => c.email && !deletedEmails.has(emailKey(c.email)))
+    .map(c => enrichWithLoginDates({
+      id: c.id || '',
+      email: c.email,
+      full_name: c.full_name || '',
+      custom_name: c.custom_name || '',
+      phone: c.phone || '',
+      personal_code: (c.personal_code || '').toUpperCase(),
+      user_type: 'client',
+    }));
 
-  // Map an assignment to its client row — registered client, client that has not
-  // logged in yet, or the assignment itself. Email matching ignores letter case.
-  const clientForAssignment = (a) => {
-    const key = emailKey(a.client_email);
-    return (
-      (a.client_id ? combinedUsers.find(u => u.id === a.client_id) : null) ||
-      combinedUsers.find(u => emailKey(u.email) === key) ||
-      (a.client_email
-        ? { id: '', email: a.client_email, full_name: a.client_name || '', custom_name: '', phone: '', personal_code: '', user_type: 'client' }
-        : null)
-    );
-  };
+  // A client that exists only in an assignment record still belongs to the full list
+  const knownClientEmails = new Set(serverClients.map(c => emailKey(c.email)));
+  const assignmentOnlyClients = assignments
+    .filter(a => a.client_email
+      && !knownClientEmails.has(emailKey(a.client_email))
+      && !deletedEmails.has(emailKey(a.client_email)))
+    .map(a => enrichWithLoginDates({
+      id: a.client_id || '',
+      email: a.client_email,
+      full_name: a.client_name || '',
+      custom_name: '',
+      phone: '',
+      personal_code: '',
+      user_type: 'client',
+    }));
+
+  const allClients = dedupeByEmail([...serverClients, ...assignmentOnlyClients]);
 
   // Every advisor sees all clients in the system, whatever the assignment
   const clients = allClients;
 
-  // Advisors/admins come from the live data — every assignee that actually has
-  // clients appears, including clients assigned to a system admin.
+  // Advisors/admins come from the live directory — every assignee that actually
+  // has clients appears, including clients assigned to a system admin.
   const advisorRecords = dedupeByEmail([
-    ...combinedUsers.filter(u => u.user_type === 'advisor' || u.user_type === 'admin'),
-    // The signed-in advisor always knows their own name (User list is RLS-blocked for advisors)
+    ...(directory.advisors || []),
+    // The signed-in advisor always knows their own name
     ...(user ? [user] : []),
   ]);
   const advisorGroups = buildAdvisorGroups({ clients, assignments, advisors: advisorRecords });
@@ -282,8 +231,7 @@ export default function AdvisorDashboard() {
         user_type: 'client',
       });
       if (res?.data?.error) throw new Error(res.data.error);
-      queryClient.invalidateQueries({ queryKey: ['allowedUsersForAdvisor'] });
-      queryClient.invalidateQueries({ queryKey: ['advisorClientDetails'] });
+      queryClient.invalidateQueries({ queryKey: ['advisorClientDirectory'] });
       queryClient.invalidateQueries({ queryKey: ['advisorAssignments'] });
       setShowAddClient(false);
       setNewClientEmail('');
@@ -328,7 +276,7 @@ export default function AdvisorDashboard() {
     return (
       <div className="space-y-4">
         {list.map(client => (
-          <div key={client.id} className="flex flex-col lg:flex-row items-start lg:items-center gap-4 lg:justify-between p-4 lg:p-6 bg-gradient-to-r from-slate-50 to-slate-100/30 rounded-2xl hover:from-slate-100 hover:to-slate-100 transition-all border border-slate-200/50 group">
+          <div key={client.id || client.email} className="flex flex-col lg:flex-row items-start lg:items-center gap-4 lg:justify-between p-4 lg:p-6 bg-gradient-to-r from-slate-50 to-slate-100/30 rounded-2xl hover:from-slate-100 hover:to-slate-100 transition-all border border-slate-200/50 group">
             <div className="flex items-center gap-3 lg:gap-5 w-full lg:w-auto">
               <div className="w-12 h-12 lg:w-16 lg:h-16 rounded-2xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center text-white font-bold text-lg lg:text-2xl shadow-xl shadow-indigo-500/30 group-hover:scale-105 transition-transform flex-shrink-0">
                 {(client.custom_name || client.full_name)?.[0] || client.email?.[0] || '?'}
