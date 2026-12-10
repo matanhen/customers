@@ -21,6 +21,11 @@ export default function PhoneBulkUpdate() {
   const [result, setResult] = useState(null);
   const [addResult, setAddResult] = useState(null);
   const [error, setError] = useState('');
+  const [progress, setProgress] = useState(null);
+
+  // Small batches keep every request short and stay under the platform's
+  // per-minute write limit, so no client fails on a rate-limit error.
+  const CHUNK = 30;
 
   const handleFileChange = (e) => {
     const f = e.target.files?.[0];
@@ -41,22 +46,55 @@ export default function PhoneBulkUpdate() {
     setResult(null);
     setAddResult(null);
 
+    setProgress(null);
     try {
       const uploadRes = await base44.integrations.Core.UploadPublicFile({ file });
       const fileUrl = uploadRes.file_url;
 
-      const res = await withTimeout(
+      const extract = await withTimeout(
         base44.functions.invoke('updatePhonesFromPDF', { file_url: fileUrl }),
-        240000,
+        180000,
       );
-      if (res.data?.error) {
-        setError(res.data.error);
-      } else {
-        setResult(res.data);
+      if (extract.data?.error) {
+        setError(extract.data.error);
+        setProcessing(false);
+        return;
       }
+
+      const contacts = extract.data.contacts || [];
+      const totals = { updated: 0, notFound: 0, failed: 0, advisorsUpdated: 0 };
+      const results = [];
+      const notFoundClients = [];
+
+      for (let i = 0; i < contacts.length; i += CHUNK) {
+        setProgress({ done: i, total: contacts.length });
+        const res = await withTimeout(
+          base44.functions.invoke('updatePhonesFromPDF', { contacts: contacts.slice(i, i + CHUNK) }),
+          180000,
+        );
+        const data = res.data || {};
+        if (data.error) {
+          setError(data.error);
+          setProgress(null);
+          setProcessing(false);
+          return;
+        }
+        totals.updated += data.updated || 0;
+        totals.notFound += data.notFound || 0;
+        totals.failed += data.failed || 0;
+        totals.advisorsUpdated += data.advisorsUpdated || 0;
+        if (data.results?.length) results.push(...data.results);
+        if (data.notFoundClients?.length) notFoundClients.push(...data.notFoundClients);
+        // Short pause between batches so consecutive batches stay under the limit.
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+
+      setProgress(null);
+      setResult({ success: true, total: contacts.length, ...totals, notFoundClients, results });
     } catch (e) {
       setError(e.message || 'שגיאה בעיבוד הקובץ');
     }
+    setProgress(null);
     setProcessing(false);
   };
 
@@ -114,6 +152,12 @@ export default function PhoneBulkUpdate() {
             )}
           </Button>
         </div>
+
+        {progress && (
+          <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-700 text-sm font-medium">
+            מעדכן לקוחות... {progress.done} מתוך {progress.total}
+          </div>
+        )}
 
         {error && (
           <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm flex items-center gap-2">
