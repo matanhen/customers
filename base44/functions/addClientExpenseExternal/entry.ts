@@ -9,6 +9,7 @@ import {
   getItemMonthTotal,
   findCategoryKey,
 } from '../../shared/expenseCategories.ts';
+import { resolveOwnerIds, loadAll, pickBest, safeSave } from '../../shared/dataGuard.ts';
 
 // External endpoint for another app to add an expense to a specific client's
 // monthly tracking. Authenticates via Bearer token (EXTERNAL_EXPENSE_TOKEN).
@@ -127,26 +128,25 @@ export default async function(req) {
     const categoryKey = findCategoryKey(itemName);
     const variable = isVariableItem(itemName);
 
-    const records = await base44.asServiceRole.entities.ExpenseTracking.filter({ user_id: userId, month });
-    let tracking = records[0];
+    // One canonical record per client + month (account id and registration id are
+    // both searched), merged and snapshotted so an external write can never split
+    // or blank the client's tracking.
+    const ownerIds = await resolveOwnerIds(base44, { clientUserId: userId, clientEmail: clientEmail });
+    const existing = await loadAll(base44, 'ExpenseTracking', ownerIds, { month });
+    const canonical = pickBest(existing);
 
-    if (!tracking) {
-      tracking = await base44.asServiceRole.entities.ExpenseTracking.create({
-        user_id: userId,
-        month,
-        actual_income: 0,
-        fixed_expenses: {},
-        variable_expenses: {},
-        custom_expenses: [],
-        credit_payments: [],
-        freedom_transfer_done: false,
-        weekly_snapshots: {},
-      });
-    }
-
-    const fixedExpenses = { ...(tracking.fixed_expenses || {}) };
+    const fixedExpenses = { ...(canonical?.fixed_expenses || {}) };
     fixedExpenses[itemName] = addAmountToWeek(fixedExpenses[itemName], week, amount);
-    await base44.asServiceRole.entities.ExpenseTracking.update(tracking.id, { fixed_expenses: fixedExpenses });
+    await safeSave(base44, {
+      entity: 'ExpenseTracking',
+      ownerIds,
+      clientEmail,
+      recordId: canonical?.id || null,
+      patch: { month, fixed_expenses: fixedExpenses },
+      reason: 'whatsapp',
+      source: 'whatsapp',
+      actor: 'external',
+    });
 
     // --- Compute variable spend for response ---
     let variableSpent = 0;

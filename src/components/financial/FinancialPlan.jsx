@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { pickBestRecord } from '@/lib/pickBestRecord';
+import { saveRecord, loadRecords } from '@/lib/dataGateway';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Target, FileDown, Loader2, ChevronDown, ChevronUp, Edit3, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -165,12 +166,11 @@ export default function FinancialPlan({ userId }) {
   const { data: reflection } = useQuery({
     queryKey: ['financialReflection', userId, isViewingOther, isAdvisorOrAdmin],
     queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const r = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'FinancialReflection' });
-        return r.data.data[0];
-      }
-      const results = await base44.entities.FinancialReflection.filter({ user_id: userId });
-      return pickBestRecord(results);
+      const records = await loadRecords({
+        entity: 'FinancialReflection',
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
+      return pickBestRecord(records);
     },
     enabled: !!userId && !!currentUser,
     staleTime: 30000,
@@ -178,39 +178,30 @@ export default function FinancialPlan({ userId }) {
 
   const { data: allMonthlyBalances } = useQuery({
     queryKey: ['monthlyBalances', userId, isViewingOther, isAdvisorOrAdmin],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const r = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'MonthlyBalance' });
-        return r.data.data || [];
-      }
-      return base44.entities.MonthlyBalance.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'MonthlyBalance',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
     staleTime: 30000,
   });
 
   const { data: monthlyPlans } = useQuery({
     queryKey: ['monthlyPlans', userId, isViewingOther, isAdvisorOrAdmin],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const r = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'MonthlyPlan' });
-        return r.data.data || [];
-      }
-      return base44.entities.MonthlyPlan.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'MonthlyPlan',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
     staleTime: 30000,
   });
 
   const { data: investments } = useQuery({
     queryKey: ['investments', userId, isViewingOther, isAdvisorOrAdmin],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const r = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'Investment' });
-        return r.data.data || [];
-      }
-      return base44.entities.Investment.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'Investment',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
     staleTime: 30000,
   });
@@ -218,12 +209,11 @@ export default function FinancialPlan({ userId }) {
   const { data: existingPlan } = useQuery({
     queryKey: ['financialPlanData', userId, isViewingOther, isAdvisorOrAdmin],
     queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const r = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'FinancialPlanData' });
-        return r.data.data[0];
-      }
-      const results = await base44.entities.FinancialPlanData.filter({ user_id: userId });
-      return pickBestRecord(results);
+      const records = await loadRecords({
+        entity: 'FinancialPlanData',
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
+      return pickBestRecord(records);
     },
     enabled: !!userId && !!currentUser,
     staleTime: 0,
@@ -244,13 +234,14 @@ export default function FinancialPlan({ userId }) {
       };
       const create = async () => {
         try {
-          let created;
-          if (isViewingOther && isAdvisorOrAdmin) {
-            const r = await base44.functions.invoke('saveClientData', { entityName: 'FinancialPlanData', clientUserId: userId, data: defaultPlan, recordId: null });
-            created = r.data;
-          } else {
-            created = await base44.entities.FinancialPlanData.create(defaultPlan);
-          }
+          // createOnly: a plan that already exists is never overwritten
+          const created = await saveRecord({
+            entity: 'FinancialPlanData',
+            data: defaultPlan,
+            createOnly: true,
+            scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+          });
+          if (!created?.id) { setDataLoaded(true); return; }
           setPlanData(created);
           setPlanId(created.id);
           planIdRef.current = created.id;
@@ -262,35 +253,38 @@ export default function FinancialPlan({ userId }) {
     }
   }, [existingPlan, userId, currentUser, dataLoaded]);
 
-  const saveMutation = useMutation({
-    mutationFn: async (data) => {
-      const payload = { ...data, user_id: userId };
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const r = await base44.functions.invoke('saveClientData', { entityName: 'FinancialPlanData', clientUserId: userId, data: payload, recordId: planIdRef.current || null });
-        if (r.data?.id) planIdRef.current = r.data.id;
-        return r.data;
-      }
-      if (planIdRef.current) {
-        return base44.entities.FinancialPlanData.update(planIdRef.current, payload);
-      }
-      const created = await base44.entities.FinancialPlanData.create(payload);
-      planIdRef.current = created.id;
-      return created;
-    },
-    onSuccess: (result) => {
-      if (result?.id) {
-        queryClient.setQueryData(['financialPlanData', userId, isViewingOther, isAdvisorOrAdmin], result);
-      }
-    },
-  });
+  // Only the changed fields are written; the server merges them into the plan and
+  // keeps a snapshot first, so one field can never wipe the rest of the plan.
+  const savePatch = async (patch) => {
+    const saved = await saveRecord({
+      entity: 'FinancialPlanData',
+      data: patch,
+      recordId: planIdRef.current,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    });
+    if (saved?.id) {
+      planIdRef.current = saved.id;
+      queryClient.setQueryData(['financialPlanData', userId, isViewingOther, isAdvisorOrAdmin], saved);
+    }
+    return saved;
+  };
 
-  const { triggerSave } = useAutoSave((data) => saveMutation.mutate(data), 500);
+  const saveMutation = useMutation({ mutationFn: savePatch });
+
+  const savePatchRef = useRef(savePatch);
+  useEffect(() => { savePatchRef.current = savePatch; }, [savePatch]);
+
+  // Auto-save calls the save function directly, so leaving the screen mid-save
+  // no longer cancels the write.
+  const { triggerSave } = useAutoSave(
+    (patch) => savePatchRef.current(patch),
+    { delay: 500, queueKey: `financialPlan:${userId}` }
+  );
 
   const update = (updates) => {
     if (!planData) return;
-    const newData = { ...planData, ...updates };
-    setPlanData(newData);
-    triggerSave(newData);
+    setPlanData(prev => ({ ...prev, ...updates }));
+    triggerSave(updates);
   };
 
   // Pick the most up-to-date record for a given month ceiling: only records up

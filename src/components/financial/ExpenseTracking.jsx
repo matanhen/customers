@@ -23,6 +23,7 @@ import { EXPENSE_CATEGORIES, ALL_EXPENSE_ITEMS, FIXED_EXPENSE_ITEMS, getCategory
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import WeeklyVariableTracker, { getFinMonthAnchor } from './WeeklyVariableTracker';
 import ExpenseTrackerBot from '@/components/chat/ExpenseTrackerBot';
+import { saveRecord, loadRecords } from '@/lib/dataGateway';
 
 // Deterministic JSON compare so realtime echoes of the user's own saves aren't
 // mistaken for external changes just because object key order differs.
@@ -93,17 +94,10 @@ export default function ExpenseTracking({ userId }) {
 
   const { data: allTracking = [], isLoading: trackingLoading } = useQuery({
     queryKey: ['expenseTracking', userId, currentUser?.id, isViewingOther, isAdvisorOrAdmin],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', {
-          clientUserId: userId,
-          clientEmail: viewingClientEmail,
-          entityName: 'ExpenseTracking'
-        });
-        return response.data.data;
-      }
-      return base44.entities.ExpenseTracking.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'ExpenseTracking',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
     staleTime: 60000,
     refetchOnWindowFocus: false,
@@ -111,17 +105,10 @@ export default function ExpenseTracking({ userId }) {
 
   const { data: monthlyPlans = [] } = useQuery({
     queryKey: ['monthlyPlans', userId, currentUser?.id, String(isViewingOther), String(isAdvisorOrAdmin)],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', {
-          clientUserId: userId,
-          clientEmail: viewingClientEmail,
-          entityName: 'MonthlyPlan'
-        });
-        return response.data.data;
-      }
-      return base44.entities.MonthlyPlan.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'MonthlyPlan',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
     staleTime: 30000,
     refetchOnWindowFocus: false,
@@ -133,17 +120,10 @@ export default function ExpenseTracking({ userId }) {
   const overridesQueryKey = ['expenseFixedOverrides', userId, currentUser?.id, isViewingOther, isAdvisorOrAdmin, viewingClientEmail];
   const { data: fixedOverridesRaw = [], isLoading: overridesLoading } = useQuery({
     queryKey: overridesQueryKey,
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', {
-          clientUserId: userId,
-          clientEmail: viewingClientEmail,
-          entityName: 'ExpenseFixedOverride'
-        });
-        return response.data.data;
-      }
-      return base44.entities.ExpenseFixedOverride.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'ExpenseFixedOverride',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
   });
 
@@ -153,17 +133,10 @@ export default function ExpenseTracking({ userId }) {
   const customItemsQueryKey = ['customExpenseCategories', userId, currentUser?.id, isViewingOther, isAdvisorOrAdmin, viewingClientEmail];
   const { data: customItemsRaw = [] } = useQuery({
     queryKey: customItemsQueryKey,
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', {
-          clientUserId: userId,
-          clientEmail: viewingClientEmail,
-          entityName: 'CustomExpenseCategory'
-        });
-        return response.data.data;
-      }
-      return base44.entities.CustomExpenseCategory.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'CustomExpenseCategory',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
   });
 
@@ -427,22 +400,16 @@ export default function ExpenseTracking({ userId }) {
     try {
       const data = trackingDataRef.current;
       const month = format(currentDate, 'yyyy-MM');
-      let savedRecord;
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', {
-          entityName: 'ExpenseTracking',
-          clientUserId: userId,
-          data: { ...data, user_id: userId, month },
-          recordId: currentTrackingIdRef.current || null,
-        });
-        if (response.data?.id) currentTrackingIdRef.current = response.data.id;
-        savedRecord = response.data;
-      } else if (currentTrackingIdRef.current) {
-        savedRecord = await base44.entities.ExpenseTracking.update(currentTrackingIdRef.current, data);
-      } else {
-        savedRecord = await base44.entities.ExpenseTracking.create({ ...data, user_id: userId, month });
-        currentTrackingIdRef.current = savedRecord.id;
-      }
+      // One canonical record per client + month, merged and snapshotted on the
+      // server — so the weekly and monthly tracking can never be split in two or
+      // blanked by a stale screen.
+      const savedRecord = await saveRecord({
+        entity: 'ExpenseTracking',
+        data: { ...data, month },
+        recordId: currentTrackingIdRef.current,
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
+      if (savedRecord?.id) currentTrackingIdRef.current = savedRecord.id;
       if (savedRecord?.id) {
         lastLoadedTrackingIdRef.current = savedRecord.id;
         hasSavedForMonthRef.current = true;
@@ -479,16 +446,12 @@ export default function ExpenseTracking({ userId }) {
           });
           if (!touched) continue;
           try {
-            if (isViewingOther && isAdvisorOrAdmin) {
-              await base44.functions.invoke('saveClientData', {
-                entityName: 'ExpenseTracking',
-                clientUserId: userId,
-                data: { fixed_expenses: laterFixed },
-                recordId: record.id,
-              });
-            } else {
-              await base44.entities.ExpenseTracking.update(record.id, { fixed_expenses: laterFixed });
-            }
+            await saveRecord({
+              entity: 'ExpenseTracking',
+              data: { fixed_expenses: laterFixed, month: record.month },
+              recordId: record.id,
+              scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+            });
             queryClient.setQueryData(trackingQueryKey, (old = []) => old.map(t => (
               t.id === record.id ? { ...t, fixed_expenses: laterFixed } : t
             )));
@@ -566,21 +529,12 @@ export default function ExpenseTracking({ userId }) {
 
   const persistFixedOverride = async (itemName, nextFixed) => {
     const recordId = fixedOverrideIdsRef.current[itemName] || null;
-    const data = { user_id: userId, item_name: itemName, is_fixed: nextFixed };
-    let saved;
-    if (isViewingOther && isAdvisorOrAdmin) {
-      const res = await base44.functions.invoke('saveClientData', {
-        entityName: 'ExpenseFixedOverride',
-        clientUserId: userId,
-        data,
-        recordId,
-      });
-      saved = res.data;
-    } else if (recordId) {
-      saved = await base44.entities.ExpenseFixedOverride.update(recordId, data);
-    } else {
-      saved = await base44.entities.ExpenseFixedOverride.create(data);
-    }
+    const saved = await saveRecord({
+      entity: 'ExpenseFixedOverride',
+      data: { item_name: itemName, is_fixed: nextFixed },
+      recordId,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    });
     if (saved?.id) fixedOverrideIdsRef.current[itemName] = saved.id;
   };
 
@@ -611,27 +565,17 @@ export default function ExpenseTracking({ userId }) {
   const handleAddCustomItem = (catKey, name) => {
     if (!catKey || !name) return;
     const recordId = customItemIdsRef.current[name] || null;
-    const data = {
-      user_id: userId,
-      name,
-      expense_type: isItemFixed(name) ? 'fixed' : 'variable',
-      category_key: catKey,
-    };
     const save = async () => {
-      let saved;
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const res = await base44.functions.invoke('saveClientData', {
-          entityName: 'CustomExpenseCategory',
-          clientUserId: userId,
-          data,
-          recordId,
-        });
-        saved = res.data;
-      } else if (recordId) {
-        saved = await base44.entities.CustomExpenseCategory.update(recordId, data);
-      } else {
-        saved = await base44.entities.CustomExpenseCategory.create(data);
-      }
+      const saved = await saveRecord({
+        entity: 'CustomExpenseCategory',
+        data: {
+          name,
+          expense_type: isItemFixed(name) ? 'fixed' : 'variable',
+          category_key: catKey,
+        },
+        recordId,
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
       if (saved?.id) {
         customItemIdsRef.current[name] = saved.id;
         queryClient.setQueryData(customItemsQueryKey, (old = []) => {

@@ -1,63 +1,119 @@
-import { useRef, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
-/**
- * Robust auto-save hook that prevents data loss across desktop and mobile.
- *
- * Key guarantees:
- * 1. Debounced saves with configurable delay.
- * 2. Flushes pending save on `visibilitychange` (mobile background / tab switch).
- * 3. Flushes pending save on `pagehide` and `beforeunload` (page close / navigation).
- * 4. Flushes pending save on component unmount (in-app navigation).
- * 5. Keeps `pendingDataRef` until the debounced timer fires (not cleared prematurely),
- *    so a flush always has the latest data to save.
- *
- * @param {Function} saveFn  - Receives the data to save (e.g. `saveMutation.mutate`).
- * @param {number}   debounceMs - Debounce delay in milliseconds.
- * @returns {{ triggerSave: Function, flushSave: Function }}
- */
-export function useAutoSave(saveFn, debounceMs = 500) {
+// Auto-save that cannot lose an edit.
+//
+// Why it is written this way: the previous version saved through a React Query
+// mutation. React Query cancels a mutation the moment its component unmounts, so
+// the flush that ran on navigation did nothing and the last edit vanished. This
+// version calls a plain async save function, so the request keeps running after
+// the screen is gone.
+//
+// Guarantees:
+// 1. Debounced saves, only the newest payload per screen.
+// 2. Flush on blur, tab hide, page hide, navigation and unmount.
+// 3. A failed save is kept in localStorage and retried (on the next mount, on
+//    reconnect and after a short delay), so a dropped connection never eats data.
+export function useAutoSave(saveFn, options = 600) {
+  const opts = typeof options === 'number' ? { delay: options } : (options || {});
+  const delay = opts.delay ?? 600;
+  const queueKey = opts.queueKey || null;
+
+  const saveRef = useRef(saveFn);
+  useEffect(() => { saveRef.current = saveFn; }, [saveFn]);
+
+  const pendingRef = useRef(null);
   const timerRef = useRef(null);
-  const pendingDataRef = useRef(null);
-  const saveFnRef = useRef(saveFn);
+  const retryRef = useRef(null);
+  const runningRef = useRef(false);
 
-  useEffect(() => { saveFnRef.current = saveFn; }, [saveFn]);
+  const readPending = useCallback(() => {
+    if (!queueKey) return null;
+    try { return JSON.parse(localStorage.getItem('autosave:' + queueKey) || 'null'); } catch (e) { return null; }
+  }, [queueKey]);
+
+  const writePending = useCallback((data) => {
+    if (!queueKey) return;
+    try {
+      if (data) localStorage.setItem('autosave:' + queueKey, JSON.stringify(data));
+      else localStorage.removeItem('autosave:' + queueKey);
+    } catch (e) {
+      // storage full — the in-memory retry below still runs
+    }
+  }, [queueKey]);
+
+  const run = useCallback(async (data) => {
+    if (!data || !saveRef.current) return;
+    if (runningRef.current) {
+      pendingRef.current = data; // newest payload wins, saved right after
+      return;
+    }
+    runningRef.current = true;
+    try {
+      await saveRef.current(data);
+      writePending(null);
+    } catch (e) {
+      writePending(data);
+      clearTimeout(retryRef.current);
+      retryRef.current = setTimeout(() => {
+        const retry = readPending() || data;
+        if (retry) run(retry);
+      }, 4000);
+    } finally {
+      runningRef.current = false;
+      const next = pendingRef.current;
+      pendingRef.current = null;
+      if (next) run(next);
+    }
+  }, [readPending, writePending]);
 
   const flushSave = useCallback(() => {
-    if (pendingDataRef.current) {
-      clearTimeout(timerRef.current);
-      const data = pendingDataRef.current;
-      pendingDataRef.current = null;
-      saveFnRef.current(data);
-    }
-  }, []);
+    clearTimeout(timerRef.current);
+    const data = pendingRef.current;
+    pendingRef.current = null;
+    if (data) return run(data);
+    return undefined;
+  }, [run]);
 
   const triggerSave = useCallback((data) => {
-    pendingDataRef.current = data;
+    if (!data) return;
+    pendingRef.current = data;
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
-      if (pendingDataRef.current) {
-        const d = pendingDataRef.current;
-        pendingDataRef.current = null;
-        saveFnRef.current(d);
-      }
-    }, debounceMs);
-  }, [debounceMs]);
+      const payload = pendingRef.current;
+      pendingRef.current = null;
+      if (payload) run(payload);
+    }, delay);
+  }, [delay, run]);
 
-  // Flush on visibility change (mobile background / tab switch), page hide, and before unload
+  // Retry anything left over from a previous screen or a dropped connection.
   useEffect(() => {
-    const handleVisibility = () => { if (document.hidden) flushSave(); };
-    const handlePageHide = () => flushSave();
-    const handleBeforeUnload = () => flushSave();
+    const left = readPending();
+    if (left) run(left);
+    const onOnline = () => {
+      const retry = readPending();
+      if (retry) run(retry);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [readPending, run]);
 
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('beforeunload', handleBeforeUnload);
+  useEffect(() => {
+    const onVisibility = () => { if (document.hidden) flushSave(); };
+    const onPageHide = () => flushSave();
+    const onBlur = () => flushSave();
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    window.addEventListener('blur', onBlur);
 
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      flushSave(); // Flush on unmount (in-app navigation)
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      window.removeEventListener('blur', onBlur);
+      clearTimeout(timerRef.current);
+      flushSave(); // survives unmount: the request is not tied to this component
     };
   }, [flushSave]);
 

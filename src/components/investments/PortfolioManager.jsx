@@ -24,6 +24,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useAutoSave } from '@/hooks/useAutoSave';
+import { saveRecord, deleteRecord, loadRecords } from '@/lib/dataGateway';
 
 export default function PortfolioManager({ userId }) {
   const [currentUser, setCurrentUser] = useState(null);
@@ -60,25 +61,21 @@ export default function PortfolioManager({ userId }) {
 
   const { data: investments = [] } = useQuery({
     queryKey: ['investments', userId, currentUser?.id, isViewingOther, isAdvisorOrAdmin],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'Investment' });
-        return response.data.data;
-      }
-      return base44.entities.Investment.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'Investment',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
   });
 
   const { data: settings } = useQuery({
     queryKey: ['portfolioSettings', userId, currentUser?.id, isViewingOther, isAdvisorOrAdmin],
     queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'PortfolioSettings' });
-        return response.data.data?.[0];
-      }
-      const results = await base44.entities.PortfolioSettings.filter({ user_id: userId });
-      return results[0];
+      const records = await loadRecords({
+        entity: 'PortfolioSettings',
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
+      return records[0];
     },
     enabled: !!userId && !!currentUser,
     staleTime: Infinity,
@@ -97,13 +94,11 @@ export default function PortfolioManager({ userId }) {
   }, [settings]);
 
   const createInvestmentMutation = useMutation({
-    mutationFn: async (data) => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', { entityName: 'Investment', clientUserId: userId, data: { ...data, user_id: userId }, recordId: null });
-        return response.data;
-      }
-      return base44.entities.Investment.create({ ...data, user_id: userId });
-    },
+    mutationFn: (data) => saveRecord({
+      entity: 'Investment',
+      data,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['investments', userId] });
       setShowAddStock(false);
@@ -123,11 +118,12 @@ export default function PortfolioManager({ userId }) {
         current_price: data.current_price,
         target_percentage: data.target_percentage,
       };
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', { entityName: 'Investment', clientUserId: userId, data: { ...cleanData, user_id: userId }, recordId: id });
-        return response.data;
-      }
-      return base44.entities.Investment.update(id, cleanData);
+      return saveRecord({
+        entity: 'Investment',
+        data: cleanData,
+        recordId: id,
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['investments', userId] });
@@ -140,13 +136,11 @@ export default function PortfolioManager({ userId }) {
   });
 
   const deleteInvestmentMutation = useMutation({
-    mutationFn: async (id) => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', { entityName: 'Investment', clientUserId: userId, data: null, recordId: id, action: 'delete' });
-        return response.data;
-      }
-      return base44.entities.Investment.delete(id);
-    },
+    mutationFn: (id) => deleteRecord({
+      entity: 'Investment',
+      recordId: id,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['investments', userId] });
       setStockToDelete(null);
@@ -155,16 +149,14 @@ export default function PortfolioManager({ userId }) {
 
   const saveSettingsMutation = useMutation({
     mutationFn: async (data) => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', { entityName: 'PortfolioSettings', clientUserId: userId, data: { ...data, user_id: userId }, recordId: settingsIdRef.current || null });
-        return response.data;
-      }
-      if (settingsIdRef.current) {
-        return base44.entities.PortfolioSettings.update(settingsIdRef.current, data);
-      }
-      const created = await base44.entities.PortfolioSettings.create({ ...data, user_id: userId });
-      settingsIdRef.current = created.id;
-      return created;
+      const saved = await saveRecord({
+        entity: 'PortfolioSettings',
+        data,
+        recordId: settingsIdRef.current || null,
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
+      if (saved?.id) settingsIdRef.current = saved.id;
+      return saved;
     },
     onSuccess: (result) => {
       if (result?.id) {

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Pencil, Trash2, TrendingUp, TrendingDown } from 'lucide-react';
+import { saveRecord, deleteRecord, loadRecords } from '@/lib/dataGateway';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -120,7 +121,8 @@ function PlanTab({ planKey, userId, planLabel, planColor }) {
 
   const { data: items = [] } = useQuery({
     queryKey: ['finplan_items', userId, planKey],
-    queryFn: () => base44.entities.FinancialPlanItem.filter({ user_id: userId, plan_key: planKey }),
+    queryFn: async () => (await loadRecords({ entity: 'FinancialPlanItem', scope: { clientUserId: userId } }))
+      .filter(i => i.plan_key === planKey),
     enabled: !!userId,
   });
 
@@ -128,7 +130,11 @@ function PlanTab({ planKey, userId, planLabel, planColor }) {
   const liabilities = items.filter(i => i.is_liability);
 
   const createMutation = useMutation({
-    mutationFn: data => base44.entities.FinancialPlanItem.create({ ...data, user_id: userId, plan_key: planKey }),
+    mutationFn: data => saveRecord({
+      entity: 'FinancialPlanItem',
+      data: { ...data, plan_key: planKey },
+      scope: { clientUserId: userId },
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['finplan_items', userId, planKey] });
       setShowAssetForm(false);
@@ -138,7 +144,12 @@ function PlanTab({ planKey, userId, planLabel, planColor }) {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }) => base44.entities.FinancialPlanItem.update(id, data),
+    mutationFn: ({ id, data }) => saveRecord({
+      entity: 'FinancialPlanItem',
+      data,
+      recordId: id,
+      scope: { clientUserId: userId },
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['finplan_items', userId, planKey] });
       setShowAssetForm(false);
@@ -148,7 +159,7 @@ function PlanTab({ planKey, userId, planLabel, planColor }) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: id => base44.entities.FinancialPlanItem.delete(id),
+    mutationFn: id => deleteRecord({ entity: 'FinancialPlanItem', recordId: id, scope: { clientUserId: userId } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['finplan_items', userId, planKey] }),
   });
 

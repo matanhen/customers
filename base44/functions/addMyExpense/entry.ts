@@ -13,6 +13,7 @@ import {
 } from '../../shared/expenseCategories.ts';
 import { identifyUser } from '../../shared/userIdentification.ts';
 import { resolveClientIds, resolvePlannedVariable, loadFixedOverrides, computeVariableSpend } from '../../shared/expenseBudget.ts';
+import { resolveOwnerIds, loadAll, pickBest, safeSave } from '../../shared/dataGuard.ts';
 
 const HEBREW_MONTHS = [
   'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
@@ -120,31 +121,30 @@ export default async function(req) {
     const categoryKey = findCategoryKey(itemName);
     const categoryLabel = EXPENSE_CATEGORIES.find(c => c.key === categoryKey)?.label || 'שונות';
 
-    // Find or create the ExpenseTracking record for this month (calendar month key)
-    const records = await base44.entities.ExpenseTracking.filter({ user_id: effectiveUserId, month });
-    let tracking = records[0];
+    // The client's history can live under their account id or their registration
+    // id, so both are searched and one canonical record is written — the same
+    // record the app itself shows, with a snapshot kept before every change.
+    const ownerIds = await resolveOwnerIds(base44, { clientUserId: user.id, clientEmail: user.email });
+    if (!ownerIds.length) ownerIds.push(effectiveUserId);
 
-    if (!tracking) {
-      tracking = await base44.entities.ExpenseTracking.create({
-        user_id: effectiveUserId,
-        month,
-        actual_income: 0,
-        fixed_expenses: {},
-        variable_expenses: {},
-        custom_expenses: [],
-        credit_payments: [],
-        freedom_transfer_done: false,
-        weekly_snapshots: {},
-      });
-    }
+    const existing = await loadAll(base44, 'ExpenseTracking', ownerIds, { month });
+    const canonical = pickBest(existing);
 
     // Store the expense in the correct financial week. addAmountToWeek converts a
     // legacy plain number into a week object and adds the amount to the right week.
-    const fixedExpenses = { ...(tracking.fixed_expenses || {}) };
+    const fixedExpenses = { ...(canonical?.fixed_expenses || {}) };
     fixedExpenses[itemName] = addAmountToWeek(fixedExpenses[itemName], week, amount);
 
-    await base44.entities.ExpenseTracking.update(tracking.id, { fixed_expenses: fixedExpenses });
-    const updated = await base44.entities.ExpenseTracking.get(tracking.id);
+    const updated = await safeSave(base44, {
+      entity: 'ExpenseTracking',
+      ownerIds,
+      clientEmail: user.email || '',
+      recordId: canonical?.id || null,
+      patch: { month, fixed_expenses: fixedExpenses },
+      reason: 'whatsapp',
+      source: 'whatsapp',
+      actor: 'whatsapp',
+    });
 
     // Variable spending now (matches the app: variable items + custom variable
     // expenses, honouring the user's fixed/variable overrides).

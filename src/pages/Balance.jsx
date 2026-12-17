@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { pickBestRecord } from '@/lib/pickBestRecord';
+import { saveRecord, loadRecords } from '@/lib/dataGateway';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Pencil, Trash2, Building2, Car, Wallet, TrendingUp, Coins, CreditCard, Home, Landmark, Lock, ChevronLeft, ChevronRight, Calendar } from 'lucide-react';
 import LoanRefinanceSimulator from '../components/balance/LoanRefinanceSimulator';
@@ -187,8 +188,8 @@ export default function Balance() {
     queryKey: ['monthlyBalance', userId, selectedMonth],
     queryFn: async () => {
       if (!userId) return null;
-      const results = await base44.entities.MonthlyBalance.filter({ user_id: userId, month: selectedMonth });
-      return pickBestRecord(results);
+      const records = await loadRecords({ entity: 'MonthlyBalance', scope: { clientUserId: userId } });
+      return pickBestRecord(records.filter(r => r.month === selectedMonth));
     },
     enabled: !!userId,
     staleTime: 0,
@@ -200,8 +201,8 @@ export default function Balance() {
     queryKey: ['monthlyBalance', userId, prevMonthStr],
     queryFn: async () => {
       if (!userId) return null;
-      const results = await base44.entities.MonthlyBalance.filter({ user_id: userId, month: prevMonthStr });
-      return pickBestRecord(results);
+      const records = await loadRecords({ entity: 'MonthlyBalance', scope: { clientUserId: userId } });
+      return pickBestRecord(records.filter(r => r.month === prevMonthStr));
     },
     enabled: !!userId && !monthData, // only fetch if current month has no data
     staleTime: 0,
@@ -222,12 +223,18 @@ export default function Balance() {
   // One-time migration: if legacy data exists but no MonthlyBalance for current month
   useEffect(() => {
     if (legacyPlan && userId && !monthData && !isBalanceLoading && selectedMonth === currentMonthStr() && !balanceIdRef.current) {
-      base44.entities.MonthlyBalance.create({
-        user_id: userId,
-        month: selectedMonth,
-        assets: legacyPlan.assets || { items: [] },
-        liabilities: legacyPlan.liabilities || { items: [] },
+      // createOnly: never touches a record that already exists for this month
+      saveRecord({
+        entity: 'MonthlyBalance',
+        data: {
+          month: selectedMonth,
+          assets: legacyPlan.assets || { items: [] },
+          liabilities: legacyPlan.liabilities || { items: [] },
+        },
+        createOnly: true,
+        scope: { clientUserId: userId },
       }).then((created) => {
+        if (!created?.id) return;
         balanceIdRef.current = created.id;
         queryClient.setQueryData(['monthlyBalance', userId, selectedMonth], created);
       }).catch(() => {});
@@ -309,47 +316,42 @@ export default function Balance() {
   // Auto-create record if data is carried from previous month
   useEffect(() => {
     if (carryFromPrev && userId && prevMonthData && !balanceIdRef.current) {
-      base44.entities.MonthlyBalance.create({
-        user_id: userId,
-        month: selectedMonth,
-        assets: prevMonthData.assets,
-        liabilities: prevMonthData.liabilities,
+      // createOnly: a month that already has a record is never overwritten
+      saveRecord({
+        entity: 'MonthlyBalance',
+        data: { month: selectedMonth, assets: prevMonthData.assets, liabilities: prevMonthData.liabilities },
+        createOnly: true,
+        scope: { clientUserId: userId },
       }).then((created) => {
+        if (!created?.id) return;
         balanceIdRef.current = created.id;
         queryClient.setQueryData(['monthlyBalance', userId, selectedMonth], created);
       }).catch(() => {});
     }
   }, [carryFromPrev]);
 
-  const creatingPromiseRef = useRef(null);
-
+  // Saves only the list that changed. The server merges it into the single
+  // balance record of this month and snapshots the previous version first, so a
+  // screen that has not finished loading can never overwrite real data.
   const saveMutation = useMutation({
-    mutationFn: async (data) => {
-      const payload = { user_id: userId, month: selectedMonth, ...data };
-      if (balanceIdRef.current) {
-        return base44.entities.MonthlyBalance.update(balanceIdRef.current, payload);
-      }
-      // Prevent duplicate records: if a create is in progress, wait for it, then update
-      if (creatingPromiseRef.current) {
-        await creatingPromiseRef.current;
-        return base44.entities.MonthlyBalance.update(balanceIdRef.current, payload);
-      }
-      const createPromise = base44.entities.MonthlyBalance.create(payload);
-      creatingPromiseRef.current = createPromise;
-      try {
-        const created = await createPromise;
-        balanceIdRef.current = created.id;
-        return created;
-      } finally {
-        creatingPromiseRef.current = null;
-      }
+    mutationFn: async (patch) => {
+      if (isBalanceLoading) return null;
+      const saved = await saveRecord({
+        entity: 'MonthlyBalance',
+        data: { ...patch, month: selectedMonth },
+        recordId: balanceIdRef.current,
+        scope: { clientUserId: userId },
+      });
+      if (saved?.id) balanceIdRef.current = saved.id;
+      return saved;
     },
     onSuccess: (result) => {
+      if (!result?.id) return;
       // Update cache WITHOUT refetching (prevents stale-data races)
       queryClient.setQueryData(['monthlyBalance', userId, selectedMonth], (old) => ({
         ...(old || {}),
         ...result,
-        id: balanceIdRef.current,
+        id: result.id,
         user_id: userId,
         month: selectedMonth,
       }));
@@ -585,7 +587,7 @@ export default function Balance() {
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-[#105330]">נכסים</CardTitle>
-              <Button size="sm" className="bg-[#105330] hover:bg-[#0d4027]" onClick={() => setAssetDialog('add')}>
+              <Button size="sm" className="bg-[#105330] hover:bg-[#0d4027]" disabled={isBalanceLoading} onClick={() => setAssetDialog('add')}>
                 <Plus className="w-4 h-4 ml-1" />הוסף נכס
               </Button>
             </div>
@@ -638,7 +640,7 @@ export default function Balance() {
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-rose-600">התחייבויות</CardTitle>
-              <Button size="sm" variant="destructive" onClick={() => setLiabilityDialog('add')}>
+              <Button size="sm" variant="destructive" disabled={isBalanceLoading} onClick={() => setLiabilityDialog('add')}>
                 <Plus className="w-4 h-4 ml-1" />הוסף התחייבות
               </Button>
             </div>

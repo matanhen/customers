@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
 import { pickBestRecord } from '@/lib/pickBestRecord';
+import { saveRecord, loadRecords } from '@/lib/dataGateway';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { DollarSign, Receipt, TrendingUp, TrendingDown, Save, Check, FileText, Image } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -88,19 +89,13 @@ export default function FinancialReflection({ userId }) {
   const { data: reflection, isLoading: reflectionLoading } = useQuery({
     queryKey: ['financialReflection', userId],
     queryFn: async () => {
-      const me = await base44.auth.me();
-      const isMeAdvisorOrAdmin = me?.user_type === 'advisor' || me?.user_type === 'admin';
-      const isMeViewingOther = !!me && me.id !== userId;
-      if (isMeViewingOther && isMeAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', {
-          clientUserId: userId,
-          clientEmail: viewingClientEmail,
-          entityName: 'FinancialReflection'
-        });
-        return pickBestRecord(response.data.data);
-      }
-      const results = await base44.entities.FinancialReflection.filter({ user_id: userId });
-      return pickBestRecord(results);
+      // Reads every record that belongs to this client (account + registration
+      // ids), so history written before their first login is never missing.
+      const records = await loadRecords({
+        entity: 'FinancialReflection',
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
+      return pickBestRecord(records);
     },
     enabled: !!userId,
     staleTime: 0,
@@ -151,47 +146,41 @@ export default function FinancialReflection({ userId }) {
     setDataLoaded(true);
   }, [reflection, reflectionLoading]);
 
-  const saveMutation = useMutation({
-    mutationFn: async (data) => {
-      const payload = { user_id: userId, ...data };
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', {
-          entityName: 'FinancialReflection',
-          clientUserId: userId,
-          data: payload,
-          recordId: reflectionIdRef.current || null,
-        });
-        if (response.data?.id) reflectionIdRef.current = response.data.id;
-        return response.data;
-      }
-      if (reflectionIdRef.current) {
-        return base44.entities.FinancialReflection.update(reflectionIdRef.current, payload);
-      }
-      const created = await base44.entities.FinancialReflection.create(payload);
-      reflectionIdRef.current = created.id;
-      return created;
-    },
-    onSuccess: (saved) => {
-      if (saved?.id) {
-        reflectionIdRef.current = saved.id;
-        queryClient.setQueryData(['financialReflection', userId], saved);
-      }
-    },
-  });
+  // Every save writes only the fields that changed. The server merges them into
+  // the client's canonical record and stores a snapshot first, so a partial or
+  // interrupted save can never blank the rest of the data.
+  const savePatch = useCallback(async (patch) => {
+    if (!dataLoadedRef.current) return null;
+    const saved = await saveRecord({
+      entity: 'FinancialReflection',
+      data: patch,
+      recordId: reflectionIdRef.current,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    });
+    if (saved?.id) {
+      reflectionIdRef.current = saved.id;
+      queryClient.setQueryData(['financialReflection', userId], saved);
+    }
+    return saved;
+  }, [userId, viewingClientEmail, queryClient]);
 
-  const saveMutationRef = useRef(saveMutation);
+  const saveMutation = useMutation({ mutationFn: savePatch });
+
+  const savePatchRef = useRef(savePatch);
   const dataLoadedRef = useRef(dataLoaded);
-  useEffect(() => { saveMutationRef.current = saveMutation; }, [saveMutation]);
+  useEffect(() => { savePatchRef.current = savePatch; }, [savePatch]);
   useEffect(() => { dataLoadedRef.current = dataLoaded; }, [dataLoaded]);
 
-  const { triggerSave, flushSave } = useAutoSave(
-    (data) => saveMutationRef.current.mutate(data),
-    500
+  // Auto-save calls the plain save function (not a React Query mutation), so the
+  // last edit still reaches the server when the client leaves the screen.
+  const { triggerSave } = useAutoSave(
+    (patch) => savePatchRef.current(patch),
+    { delay: 500, queueKey: `reflection:${userId}` }
   );
 
-  const triggerAutoSave = useCallback((latestData) => {
+  const triggerAutoSave = useCallback((patch) => {
     if (!dataLoadedRef.current) return;
-    triggerSave(latestData);
+    triggerSave(patch);
   }, [triggerSave]);
 
   const buildPayload = (overrides = {}) => ({
@@ -249,7 +238,7 @@ export default function FinancialReflection({ userId }) {
               <Input
                 type="number"
                 value={maleAge}
-                onChange={e => { setMaleAge(e.target.value); triggerAutoSave(buildPayload({ male_age: parseInt(e.target.value) || null })); }}
+                onChange={e => { setMaleAge(e.target.value); triggerAutoSave({ male_age: parseInt(e.target.value) || null }); }}
                 placeholder="הזן גיל"
                 disabled={isViewingOther && !isAdvisorOrAdmin}
               />
@@ -259,7 +248,7 @@ export default function FinancialReflection({ userId }) {
               <Input
                 type="number"
                 value={femaleAge}
-                onChange={e => { setFemaleAge(e.target.value); triggerAutoSave(buildPayload({ female_age: parseInt(e.target.value) || null })); }}
+                onChange={e => { setFemaleAge(e.target.value); triggerAutoSave({ female_age: parseInt(e.target.value) || null }); }}
                 placeholder="הזן גיל"
                 disabled={isViewingOther && !isAdvisorOrAdmin}
               />
@@ -269,7 +258,7 @@ export default function FinancialReflection({ userId }) {
               <Input
                 type="number"
                 value={checkingBalance}
-                onChange={e => { setCheckingBalance(e.target.value); triggerAutoSave(buildPayload({ checking_account_balance: parseFloat(e.target.value) || null })); }}
+                onChange={e => { setCheckingBalance(e.target.value); triggerAutoSave({ checking_account_balance: parseFloat(e.target.value) || null }); }}
                 placeholder="יכול להיות במינוס, לדוגמה: -5000"
                 disabled={isViewingOther && !isAdvisorOrAdmin}
               />
@@ -285,7 +274,7 @@ export default function FinancialReflection({ userId }) {
                   const raw = e.target.value.replace(/[^0-9]/g, '');
                   const num = parseInt(raw, 10) || 0;
                   setCreditCardTotal(num); setCreditCardDisplay(raw);
-                  triggerAutoSave(buildPayload({ credit_card_total: num }));
+                  triggerAutoSave({ credit_card_total: num });
                 }}
                 placeholder="₪ הזן סכום"
                 className="border-orange-200 focus-visible:ring-orange-400"
@@ -306,8 +295,8 @@ export default function FinancialReflection({ userId }) {
             <FileText className="w-4 h-4 ml-2" />ייבוא מ-PDF
           </Button>
           <Button
-            onClick={() => { saveMutation.mutate(buildPayload(), { onSuccess: () => { setSaveSuccess(true); setTimeout(() => setSaveSuccess(false), 2000); } }); }}
-            disabled={saveMutation.isPending}
+            onClick={() => { if (!dataLoaded) return; saveMutation.mutate(buildPayload(), { onSuccess: () => { setSaveSuccess(true); setTimeout(() => setSaveSuccess(false), 2000); } }); }}
+            disabled={saveMutation.isPending || !dataLoaded}
             className="bg-[#105330] hover:bg-[#0d4027] text-white"
           >
             {saveSuccess ? <Check className="w-4 h-4 ml-2" /> : <Save className="w-4 h-4 ml-2" />}
@@ -399,7 +388,7 @@ export default function FinancialReflection({ userId }) {
         <TabsContent value="income" className="mt-4">
           <IncomeTable
             rows={incomeRows}
-            onChange={(rows) => { setIncomeRows(rows); triggerAutoSave(buildPayload({ income_rows: rows })); }}
+            onChange={(rows) => { setIncomeRows(rows); triggerAutoSave({ income_rows: rows }); }}
             pensionMaleMonthly={pensionMaleMonthly}
             pensionFemaleMonthly={pensionFemaleMonthly}
             disabled={isViewingOther && !isAdvisorOrAdmin}
@@ -409,7 +398,7 @@ export default function FinancialReflection({ userId }) {
         <TabsContent value="expenses" className="mt-4">
           <ExpensesTable
             expenses={expenses}
-            onChange={(newExpenses) => { setExpenses(newExpenses); triggerAutoSave(buildPayload({ expenses: newExpenses })); }}
+            onChange={(newExpenses) => { setExpenses(newExpenses); triggerAutoSave({ expenses: newExpenses }); }}
             disabled={isViewingOther && !isAdvisorOrAdmin}
           />
         </TabsContent>
@@ -472,7 +461,7 @@ export default function FinancialReflection({ userId }) {
             next = { ...next, [catKey]: { ...(next[catKey] || {}), [item.category]: { ...(next[catKey]?.[item.category] || {}), [month]: (next[catKey]?.[item.category]?.[month] || 0) + item.amount } } };
           });
           setExpenses(next);
-          saveMutation.mutate(buildPayload({ expenses: next }));
+          saveMutation.mutate({ expenses: next });
         }}
       />
 
@@ -491,7 +480,7 @@ export default function FinancialReflection({ userId }) {
             next = { ...next, [catKey]: { ...(next[catKey] || {}), [item.category]: { ...(next[catKey]?.[item.category] || {}), [month]: (next[catKey]?.[item.category]?.[month] || 0) + item.amount } } };
           });
           setExpenses(next);
-          saveMutation.mutate(buildPayload({ expenses: next }));
+          saveMutation.mutate({ expenses: next });
         }}
       />
     </div>

@@ -5,6 +5,7 @@ import {
   CreditCard, TrendingDown, Plus, Trash2, 
   Edit, Target, AlertCircle, Sparkles, Calculator
 } from 'lucide-react';
+import { saveRecord, deleteRecord, loadRecords } from '@/lib/dataGateway';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -69,7 +70,7 @@ export default function DebtManager({ userId }) {
         });
         return response.data.data;
       }
-      return base44.entities.Debt.filter({ user_id: userId });
+      return loadRecords({ entity: 'Debt', scope: { clientUserId: userId } });
     },
     enabled: !!userId && !!currentUser,
   });
@@ -77,18 +78,11 @@ export default function DebtManager({ userId }) {
   const debtsQueryKey = ['debts', userId, currentUser?.id, isViewingOther, isAdvisorOrAdmin];
 
   const createMutation = useMutation({
-    mutationFn: async (data) => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', {
-          entityName: 'Debt',
-          clientUserId: userId,
-          data: { ...data, user_id: userId },
-          recordId: null,
-        });
-        return response.data;
-      }
-      return base44.entities.Debt.create({ ...data, user_id: userId });
-    },
+    mutationFn: (data) => saveRecord({
+      entity: 'Debt',
+      data,
+      scope: { clientUserId: userId },
+    }),
     onMutate: async (data) => {
       await queryClient.cancelQueries({ queryKey: debtsQueryKey });
       const previous = queryClient.getQueryData(debtsQueryKey);
@@ -107,18 +101,12 @@ export default function DebtManager({ userId }) {
   });
 
   const updateMutation = useMutation({
-    mutationFn: async ({ id, data }) => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', {
-          entityName: 'Debt',
-          clientUserId: userId,
-          data: { ...data, user_id: userId },
-          recordId: id,
-        });
-        return response.data;
-      }
-      return base44.entities.Debt.update(id, data);
-    },
+    mutationFn: ({ id, data }) => saveRecord({
+      entity: 'Debt',
+      data,
+      recordId: id,
+      scope: { clientUserId: userId },
+    }),
     onMutate: async ({ id, data }) => {
       await queryClient.cancelQueries({ queryKey: debtsQueryKey });
       const previous = queryClient.getQueryData(debtsQueryKey);
@@ -139,7 +127,7 @@ export default function DebtManager({ userId }) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async (id) => base44.entities.Debt.delete(id),
+    mutationFn: (id) => deleteRecord({ entity: 'Debt', recordId: id, scope: { clientUserId: userId } }),
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: debtsQueryKey });
       const previous = queryClient.getQueryData(debtsQueryKey);

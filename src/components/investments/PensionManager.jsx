@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { base44 } from '@/api/base44Client';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { User, Users, Calendar, TrendingUp, ChevronRight, ChevronLeft, CalendarDays } from 'lucide-react';
+import { saveRecord, loadRecords } from '@/lib/dataGateway';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -341,11 +342,10 @@ export default function PensionManager({ userId }) {
   const { data: pensionData = [] } = useQuery({
     queryKey,
     queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'PensionData' });
-        return response.data.data;
-      }
-      return base44.entities.PensionData.filter({ user_id: userId });
+      return loadRecords({
+        entity: 'PensionData',
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
     },
     enabled: !!userId && !!currentUser,
     staleTime: Infinity,
@@ -362,20 +362,13 @@ export default function PensionManager({ userId }) {
   const saveMutation = useMutation({
     mutationFn: async ({ gender, fundType, data }) => {
       const exact = pensionData.find(p => p.gender === gender && p.fund_type === fundType && p.month === selectedMonth);
-      const fullData = { ...data, user_id: userId, gender, fund_type: fundType, month: selectedMonth };
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', {
-          entityName: 'PensionData',
-          clientUserId: userId,
-          data: fullData,
-          recordId: exact?.id || null,
-        });
-        return { ...response.data, gender, fund_type: fundType, month: selectedMonth };
-      }
-      if (exact) {
-        return base44.entities.PensionData.update(exact.id, fullData);
-      }
-      return base44.entities.PensionData.create(fullData);
+      const saved = await saveRecord({
+        entity: 'PensionData',
+        data: { ...data, gender, fund_type: fundType, month: selectedMonth },
+        recordId: exact?.id || null,
+        scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+      });
+      return { ...saved, gender, fund_type: fundType, month: selectedMonth };
     },
     onSuccess: (result) => {
       if (result?.id) {

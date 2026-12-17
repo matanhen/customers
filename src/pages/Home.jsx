@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
 import { pickBestRecord } from '@/lib/pickBestRecord';
+import { loadRecords } from '@/lib/dataGateway';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles, Target } from 'lucide-react';
 import PullToRefresh from '../components/PullToRefresh';
@@ -79,31 +80,31 @@ export default function Home() {
 
   const { data: monthlyPlans } = useQuery({
     queryKey: ['monthlyPlans', effectiveUserId],
-    queryFn: () => base44.entities.MonthlyPlan.filter({ user_id: effectiveUserId }),
+    queryFn: () => loadRecords({ entity: 'MonthlyPlan', scope: { clientUserId: effectiveUserId } }),
     enabled: !!effectiveUserId,
   });
 
   const { data: expenseTrackings } = useQuery({
     queryKey: ['expenseTrackings', effectiveUserId],
-    queryFn: () => base44.entities.ExpenseTracking.filter({ user_id: effectiveUserId }),
+    queryFn: () => loadRecords({ entity: 'ExpenseTracking', scope: { clientUserId: effectiveUserId } }),
     enabled: !!effectiveUserId,
   });
 
   const { data: debts } = useQuery({
     queryKey: ['debts', effectiveUserId],
-    queryFn: () => base44.entities.Debt.filter({ user_id: effectiveUserId }),
+    queryFn: () => loadRecords({ entity: 'Debt', scope: { clientUserId: effectiveUserId } }),
     enabled: !!effectiveUserId,
   });
 
   const { data: pensionData } = useQuery({
     queryKey: ['pensionData', effectiveUserId],
-    queryFn: () => base44.entities.PensionData.filter({ user_id: effectiveUserId }),
+    queryFn: () => loadRecords({ entity: 'PensionData', scope: { clientUserId: effectiveUserId } }),
     enabled: !!effectiveUserId,
   });
 
   const { data: monthlyBalances } = useQuery({
     queryKey: ['monthlyBalances', effectiveUserId],
-    queryFn: () => base44.entities.MonthlyBalance.filter({ user_id: effectiveUserId }),
+    queryFn: () => loadRecords({ entity: 'MonthlyBalance', scope: { clientUserId: effectiveUserId } }),
     enabled: !!effectiveUserId,
     staleTime: 0,
     refetchOnMount: 'always',
@@ -123,15 +124,15 @@ export default function Home() {
   const { data: balancePlan } = useQuery({
     queryKey: ['balance_plan', effectiveUserId],
     queryFn: async () => {
-      const results = await base44.entities.FinancialPlan.filter({ user_id: effectiveUserId, plan_type: 'balance_sheet' });
-      return pickBestRecord(results);
+      const results = await loadRecords({ entity: 'FinancialPlan', scope: { clientUserId: effectiveUserId } });
+      return pickBestRecord(results.filter(r => r.plan_type === 'balance_sheet'));
     },
     enabled: !!effectiveUserId,
   });
 
   const { data: financialGoals } = useQuery({
     queryKey: ['financialGoals', effectiveUserId],
-    queryFn: () => base44.entities.FinancialGoal.filter({ user_id: effectiveUserId }),
+    queryFn: () => loadRecords({ entity: 'FinancialGoal', scope: { clientUserId: effectiveUserId } }),
     enabled: !!effectiveUserId,
   });
 

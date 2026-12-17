@@ -19,6 +19,7 @@ import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import SendPdfButton from './SendPdfButton';
 import { buildMonthlyPlanHtml } from './docPdfHtml';
 import { useAutoSave } from '@/hooks/useAutoSave';
+import { saveRecord, loadRecords } from '@/lib/dataGateway';
 
 export default function MonthlyPlanning({ userId }) {
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -75,17 +76,10 @@ export default function MonthlyPlanning({ userId }) {
 
   const { data: monthlyPlans = [], isLoading: plansLoading } = useQuery({
     queryKey: ['monthlyPlans', userId, currentUser?.id, String(isViewingOther), String(isAdvisorOrAdmin)],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', {
-          clientUserId: userId,
-          clientEmail: viewingClientEmail,
-          entityName: 'MonthlyPlan'
-        });
-        return response.data.data;
-      }
-      return base44.entities.MonthlyPlan.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'MonthlyPlan',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
     staleTime: 0,
     refetchOnWindowFocus: false,
@@ -94,17 +88,10 @@ export default function MonthlyPlanning({ userId }) {
   // Financial goals (יעדים פיננסים) — included in the monthly plan PDF
   const { data: goals = [] } = useQuery({
     queryKey: ['financialGoals', userId, currentUser?.id, String(isViewingOther), String(isAdvisorOrAdmin)],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', {
-          clientUserId: userId,
-          clientEmail: viewingClientEmail,
-          entityName: 'FinancialGoal'
-        });
-        return response.data.data;
-      }
-      return base44.entities.FinancialGoal.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'FinancialGoal',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
     staleTime: 30000,
   });
@@ -201,53 +188,43 @@ export default function MonthlyPlanning({ userId }) {
 
   const monthlyPlansQueryKey = ['monthlyPlans', userId, currentUser?.id, String(isViewingOther), String(isAdvisorOrAdmin)];
 
-  const saveMutation = useMutation({
-    mutationFn: async (data) => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('saveClientData', {
-          entityName: 'MonthlyPlan',
-          clientUserId: userId,
-          data: { ...data, user_id: userId, month: currentMonth },
-          recordId: currentPlanIdRef.current || null,
-        });
-        if (response.data?.id) currentPlanIdRef.current = response.data.id;
-        return response.data;
-      }
-      if (currentPlanIdRef.current) {
-        return base44.entities.MonthlyPlan.update(currentPlanIdRef.current, { ...data, user_id: userId, month: currentMonth });
-      } else {
-        const created = await base44.entities.MonthlyPlan.create({
-          ...data,
-          user_id: userId,
-          month: currentMonth,
-        });
-        currentPlanIdRef.current = created.id;
-        return created;
-      }
-    },
-    onSuccess: (result) => {
-      // Update cache without triggering refetch (avoids resetting active inputs)
-      if (result?.id) {
-        queryClient.setQueryData(monthlyPlansQueryKey, (old = []) => {
-          const exists = old.find(p => p.id === result.id);
-          if (exists) return old.map(p => p.id === result.id ? { ...p, ...result } : p);
-          return [...old, result];
-        });
-      }
-    },
-  });
+  // Only the changed field is sent. The server merges it into the client's plan
+  // for this month and snapshots the previous state first.
+  const savePatch = useCallback(async (patch) => {
+    const saved = await saveRecord({
+      entity: 'MonthlyPlan',
+      data: { ...patch, month: currentMonth },
+      recordId: currentPlanIdRef.current,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    });
+    if (saved?.id) {
+      currentPlanIdRef.current = saved.id;
+      queryClient.setQueryData(monthlyPlansQueryKey, (old = []) => {
+        const list = Array.isArray(old) ? old : [];
+        const exists = list.find(p => p.id === saved.id);
+        return exists ? list.map(p => p.id === saved.id ? { ...p, ...saved } : p) : [...list, saved];
+      });
+    }
+    return saved;
+  }, [currentMonth, userId, viewingClientEmail, monthlyPlansQueryKey, queryClient]);
 
+  const saveMutation = useMutation({ mutationFn: savePatch });
+
+  const savePatchRef = React.useRef(savePatch);
+  useEffect(() => { savePatchRef.current = savePatch; }, [savePatch]);
+
+  // Auto-save runs the plain save function so it is not cancelled when the
+  // client navigates away mid-save.
   const { triggerSave, flushSave } = useAutoSave(
-    (data) => { isDirty.current = false; saveMutation.mutate(data); },
-    300
+    (patch) => { isDirty.current = false; return savePatchRef.current(patch); },
+    { delay: 400, queueKey: `monthlyPlan:${userId}:${currentMonth}` }
   );
 
   const updatePlanData = (updates) => {
-    const newData = { ...planData, ...updates };
-    setPlanData(newData);
+    setPlanData(prev => ({ ...prev, ...updates }));
     if (dataInitialized.current) {
       isDirty.current = true;
-      triggerSave(newData);
+      triggerSave(updates);
     }
   };
 
@@ -285,9 +262,8 @@ export default function MonthlyPlanning({ userId }) {
   const handleSaveNotes = async () => {
     setNotesSaving(true);
     flushSave();
-    const newData = { ...planData, notes: notesInput };
-    setPlanData(newData);
-    saveMutation.mutate(newData);
+    setPlanData(prev => ({ ...prev, notes: notesInput }));
+    saveMutation.mutate({ notes: notesInput });
     setNotesSaving(false);
   };
 

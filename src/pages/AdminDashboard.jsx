@@ -41,6 +41,7 @@ import MacroRatesEditor from '@/components/admin/MacroRatesEditor';
 import PhoneBulkUpdate from '@/components/admin/PhoneBulkUpdate';
 import ConversationHistory from '@/components/admin/ConversationHistory';
 import CopyPersonalLinkButton from '@/components/admin/CopyPersonalLinkButton';
+import DataBackupPanel from '@/components/admin/DataBackupPanel';
 import { buildAdvisorGroups } from '@/lib/advisorGrouping';
 
 export default function AdminDashboard() {
@@ -1366,6 +1367,8 @@ export default function AdminDashboard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DataBackupPanel />
     </div>
   );
 }

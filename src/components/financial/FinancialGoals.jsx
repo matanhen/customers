@@ -6,6 +6,7 @@ import {
   Target, Plus, Trash2, Edit2,
   Calendar, TrendingUp, RotateCcw, AlertCircle
 } from 'lucide-react';
+import { saveRecord, deleteRecord, loadRecords } from '@/lib/dataGateway';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -54,18 +55,19 @@ export default function FinancialGoals({ userId, monthlyDreamsSavings = 0 }) {
 
   const { data: goals = [] } = useQuery({
     queryKey: ['financialGoals', userId, currentUser?.id],
-    queryFn: async () => {
-      if (isViewingOther && isAdvisorOrAdmin) {
-        const response = await base44.functions.invoke('getClientData', { clientUserId: userId, clientEmail: viewingClientEmail, entityName: 'FinancialGoal' });
-        return response.data.data;
-      }
-      return base44.entities.FinancialGoal.filter({ user_id: userId });
-    },
+    queryFn: () => loadRecords({
+      entity: 'FinancialGoal',
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     enabled: !!userId && !!currentUser,
   });
 
   const createMutation = useMutation({
-    mutationFn: (data) => base44.entities.FinancialGoal.create({ ...data, user_id: userId }),
+    mutationFn: (data) => saveRecord({
+      entity: 'FinancialGoal',
+      data,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['financialGoals', userId] });
       setShowAddGoal(false);
@@ -74,7 +76,12 @@ export default function FinancialGoals({ userId, monthlyDreamsSavings = 0 }) {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }) => base44.entities.FinancialGoal.update(id, data),
+    mutationFn: ({ id, data }) => saveRecord({
+      entity: 'FinancialGoal',
+      data,
+      recordId: id,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['financialGoals', userId] });
       setEditingGoal(null);
@@ -82,7 +89,11 @@ export default function FinancialGoals({ userId, monthlyDreamsSavings = 0 }) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id) => base44.entities.FinancialGoal.delete(id),
+    mutationFn: (id) => deleteRecord({
+      entity: 'FinancialGoal',
+      recordId: id,
+      scope: { clientUserId: userId, clientEmail: viewingClientEmail || undefined },
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['financialGoals', userId] });
     },
