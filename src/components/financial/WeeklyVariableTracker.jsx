@@ -153,7 +153,12 @@ export default function WeeklyVariableTracker({
               </div>
               <div className="rounded-xl bg-white/80 border border-teal-200 py-2">
                 <p className="text-[11px] text-gray-500">הוצאו השבוע</p>
-                <p className="text-base font-bold text-slate-700">{money(spentThisWeek)}</p>
+                <p className="text-base font-bold text-slate-700">
+                  {money(spentThisWeek)}
+                  {weeklyBudget > 0 && (
+                    <span className="text-xs font-semibold text-gray-500"> ({Math.round((spentThisWeek / weeklyBudget) * 100)}%)</span>
+                  )}
+                </p>
               </div>
               <div className={`rounded-xl border py-2 ${remainingThisWeek < 0 ? 'bg-red-50 border-red-200' : 'bg-white/80 border-teal-200'}`}>
                 <p className="text-[11px] text-gray-500">נותר בשבוע</p>
@@ -196,6 +201,9 @@ export default function WeeklyVariableTracker({
             <span className="text-gray-600">סה"כ הוצאות משתנות החודש:</span>
             <span className="font-bold text-teal-700">
               {money(actualVariableSpent)} מתוך {money(plannedVariable)}
+              {plannedVariable > 0 && (
+                <span className="text-xs font-semibold text-gray-500"> ({Math.round((actualVariableSpent / plannedVariable) * 100)}%)</span>
+              )}
             </span>
           </div>
           {unassigned > 0 && (

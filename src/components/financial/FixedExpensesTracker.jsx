@@ -35,7 +35,10 @@ export default function FixedExpensesTracker({ plannedFixed = 0, actualFixedSpen
               </div>
               <div className="rounded-xl bg-white/80 border border-slate-200 py-2">
                 <p className="text-[11px] text-gray-500">נרשם בפועל</p>
-                <p className="text-base font-bold text-slate-800">{money(actualFixedSpent)}</p>
+                <p className="text-base font-bold text-slate-800">
+                  {money(actualFixedSpent)}
+                  <span className="text-xs font-semibold text-gray-500"> ({progress}%)</span>
+                </p>
               </div>
               <div className={`rounded-xl border py-2 ${remaining < 0 ? 'bg-red-50 border-red-200' : 'bg-white/80 border-slate-200'}`}>
                 <p className="text-[11px] text-gray-500">נותר</p>
