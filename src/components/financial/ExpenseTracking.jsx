@@ -22,6 +22,7 @@ import ExpenseTrackingTable from './ExpenseTrackingTable';
 import { EXPENSE_CATEGORIES, ALL_EXPENSE_ITEMS, FIXED_EXPENSE_ITEMS, getCategoryByKey, getItemWeekAmount, setItemWeekAmount, getItemMonthTotal, getCarriedFixedExpenses } from './expenseCategories';
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import WeeklyVariableTracker, { getFinMonthAnchor } from './WeeklyVariableTracker';
+import FixedExpensesTracker from './FixedExpensesTracker';
 import ExpenseTrackerBot from '@/components/chat/ExpenseTrackerBot';
 import { saveRecord, loadRecords } from '@/lib/dataGateway';
 
@@ -690,6 +691,19 @@ export default function ExpenseTracking({ userId }) {
     return total;
   })();
 
+  // Actual fixed (committed) spend — only items marked as fixed, never mixed with
+  // the variable tracking above.
+  const actualFixedSpent = (() => {
+    let total = 0;
+    Object.entries(trackingData.fixed_expenses || {}).forEach(([item, amount]) => {
+      if (isItemFixed(item)) total += getItemMonthTotal(amount);
+    });
+    (trackingData.custom_expenses || []).forEach(exp => {
+      if (exp.type === 'fixed') total += (exp.amount || 0);
+    });
+    return total;
+  })();
+
   // Per-week variable spending, computed directly from the week objects in fixed_expenses.
   // This is the accurate source for "how much was spent in week N" — no snapshots needed.
   const weeklyVariableTotals = (() => {
@@ -793,6 +807,9 @@ export default function ExpenseTracking({ userId }) {
         cycleStart={cycleStart}
         displayDate={currentDate}
       />
+
+      {/* Fixed (committed) expenses — separate card, never mixed with the variable tracker */}
+      <FixedExpensesTracker plannedFixed={plannedFixed} actualFixedSpent={actualFixedSpent} />
 
       {/* Actual Income + Credit Payments — side by side on desktop */}
       <div className="grid md:grid-cols-2 gap-4">

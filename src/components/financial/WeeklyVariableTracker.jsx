@@ -51,8 +51,10 @@ function getRangeLabel(week, finYear, finMonth, cycleStart = 10) {
   return `1-9 ב${nextMonthLabel}`;
 }
 
+const money = (value) => `₪${Math.round(value || 0).toLocaleString()}`;
+
 /**
- * Weekly progress for variable (discretionary) expenses.
+ * Weekly progress for variable (discretionary) expenses ONLY.
  * plannedVariable: the "יתרת הוצאות" budget from the Monthly Plan.
  * actualVariableSpent: cumulative sum of variable items for the whole month.
  * weeklyTotals: { week1, week2, week3, week4 } — per-week variable spending,
@@ -76,10 +78,17 @@ export default function WeeklyVariableTracker({
   const rangeLabel = getRangeLabel(selectedWeek, labelYear, labelMonth, cycleStart);
   const weeklyBudget = plannedVariable / 4;
 
-  const spentThisWeek = Number(weeklyTotals[`week${selectedWeek}`]) || 0;
+  const weekSpent = [1, 2, 3, 4].map((week) => Number(weeklyTotals[`week${week}`]) || 0);
+  const weeksSum = weekSpent.reduce((sum, value) => sum + value, 0);
+
+  const spentThisWeek = weekSpent[selectedWeek - 1] || 0;
   const remainingThisWeek = (Number(weeklyBudget) || 0) - spentThisWeek;
   const weekProgress = weeklyBudget > 0 ? Math.min(100, Math.round((spentThisWeek / weeklyBudget) * 100)) : 0;
   const notReached = selectedWeek > currentRealWeek;
+
+  // Variable expenses that carry no week (custom items) are shown separately so the
+  // month total never looks like it disagrees with the sum of the weeks.
+  const unassigned = Math.max(0, Math.round((Number(actualVariableSpent) || 0) - weeksSum));
 
   const goPrev = () => onWeekChange && onWeekChange(Math.max(1, selectedWeek - 1));
   const goNext = () => onWeekChange && onWeekChange(Math.min(4, selectedWeek + 1));
@@ -95,7 +104,7 @@ export default function WeeklyVariableTracker({
         </CardHeader>
         <CardContent>
           <p className="text-sm text-gray-500">
-            יש להזין את "יתרת הוצאות" בתכנון החודשי כדי לראות כאן את המעקב השבועי.
+            יש להזין "יתרת הוצאות" בתכנון החודשי כדי לראות כאן את המעקב השבועי.
           </p>
         </CardContent>
       </Card>
@@ -109,6 +118,7 @@ export default function WeeklyVariableTracker({
           <CalendarDays className="w-5 h-5 text-teal-600" />
           מעקב שבועי - הוצאות משתנות
         </CardTitle>
+        <p className="text-xs text-teal-800/70 mt-1">רק הוצאות משתנות. הוצאות קבועות מוצגות בכרטיס נפרד מתחת.</p>
         <div className="flex items-center justify-center gap-3 mt-1">
           <button
             onClick={goPrev}
@@ -131,29 +141,68 @@ export default function WeeklyVariableTracker({
           </button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-3">
         {notReached ? (
           <p className="text-sm text-gray-500 text-center">השבוע הזה עוד לא הגיע.</p>
         ) : (
-          <div>
-            <div className="flex justify-between items-center mb-1">
-              <span className="text-gray-600">נותר להוצאה בשבוע זה:</span>
-              <span className={`text-xl font-bold ${remainingThisWeek < 0 ? 'text-red-600' : 'text-teal-700'}`}>
-                ₪{Math.round(remainingThisWeek).toLocaleString()} מתוך ₪{Math.round(weeklyBudget).toLocaleString()}
-              </span>
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-white/80 border border-teal-200 py-2">
+                <p className="text-[11px] text-gray-500">תקציב שבועי</p>
+                <p className="text-base font-bold text-teal-700">{money(weeklyBudget)}</p>
+              </div>
+              <div className="rounded-xl bg-white/80 border border-teal-200 py-2">
+                <p className="text-[11px] text-gray-500">הוצאו השבוע</p>
+                <p className="text-base font-bold text-slate-700">{money(spentThisWeek)}</p>
+              </div>
+              <div className={`rounded-xl border py-2 ${remainingThisWeek < 0 ? 'bg-red-50 border-red-200' : 'bg-white/80 border-teal-200'}`}>
+                <p className="text-[11px] text-gray-500">נותר בשבוע</p>
+                <p className={`text-base font-bold ${remainingThisWeek < 0 ? 'text-red-600' : 'text-teal-700'}`}>
+                  {money(remainingThisWeek)}
+                </p>
+              </div>
             </div>
             <Progress
               value={weekProgress}
               className={`h-3 ${remainingThisWeek < 0 ? 'bg-red-200' : 'bg-teal-200'}`}
             />
-            <p className="text-sm text-gray-500 mt-1">₪{Math.round(spentThisWeek).toLocaleString()} הוצאו בשבוע זה</p>
           </div>
         )}
-        <div className="pt-2 border-t border-teal-200 flex justify-between text-sm">
-          <span className="text-gray-600">סה"כ הוצאות משתנות החודש:</span>
-          <span className="font-bold text-teal-700">
-            ₪{Math.round(actualVariableSpent).toLocaleString()} / ₪{Math.round(plannedVariable).toLocaleString()}
-          </span>
+
+        {/* Per-week variable spending — the four numbers that make up the month total */}
+        <div className="grid grid-cols-4 gap-1.5">
+          {[1, 2, 3, 4].map((week) => {
+            const isActive = week === selectedWeek;
+            return (
+              <button
+                key={week}
+                type="button"
+                onClick={() => onWeekChange && onWeekChange(week)}
+                className={`rounded-lg py-1.5 text-center border transition-colors ${
+                  isActive
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'bg-white/70 text-teal-800 border-teal-200 hover:bg-teal-100'
+                }`}
+              >
+                <span className="block text-[11px] opacity-80">שבוע {week}</span>
+                <span className="block text-xs font-bold">{money(weekSpent[week - 1])}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="pt-2 border-t border-teal-200 space-y-1">
+          <div className="flex justify-between text-sm">
+            <span className="text-gray-600">סה"כ הוצאות משתנות החודש:</span>
+            <span className="font-bold text-teal-700">
+              {money(actualVariableSpent)} מתוך {money(plannedVariable)}
+            </span>
+          </div>
+          {unassigned > 0 && (
+            <p className="text-[11px] text-gray-500">
+              כולל {money(unassigned)} הוצאות משתנות שלא שויכו לאף שבוע.
+            </p>
+          )}
         </div>
       </CardContent>
     </Card>
