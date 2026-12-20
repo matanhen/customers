@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { countActiveIncomeMonths, incomeRowAverage } from '@/lib/incomeAverage';
@@ -25,7 +26,7 @@ export default function IncomeTable({ rows, onChange, pensionMaleMonthly = 0, pe
 
   const updateCell = (rowId, month, value) => {
     const updated = activeRows.map(r =>
-      r.id === rowId ? { ...r, [month]: parseFloat(value) || 0 } : r
+      r.id === rowId ? { ...r, [month]: Number(value) || 0 } : r
     );
     onChange(updated);
   };
@@ -70,11 +71,11 @@ export default function IncomeTable({ rows, onChange, pensionMaleMonthly = 0, pe
         <table className="w-full min-w-[520px] text-sm">
           <thead>
             <tr className="bg-slate-50">
-              <th className="text-right px-3 py-2 font-semibold text-slate-600 w-40">מקור הכנסה</th>
+              <th className="text-right px-3 py-2 font-semibold text-slate-600">מקור הכנסה</th>
               {MONTH_LABELS.map((l, i) => (
-                <th key={i} className="text-center px-2 py-2 font-semibold text-slate-600">{l}</th>
+                <th key={i} className="text-center px-1 py-2 font-semibold text-slate-600 w-[76px] whitespace-nowrap">{l}</th>
               ))}
-              <th className="text-center px-2 py-2 font-semibold text-slate-600">ממוצע</th>
+              <th className="text-center px-2 py-2 font-semibold text-slate-600 whitespace-nowrap">ממוצע</th>
               {!disabled && <th className="w-8"></th>}
             </tr>
           </thead>
@@ -91,19 +92,17 @@ export default function IncomeTable({ rows, onChange, pensionMaleMonthly = 0, pe
                   />
                 </td>
                 {MONTHS.map(m => (
-                  <td key={m} className="px-1 py-1.5">
-                    <Input
-                      type="number"
-                      value={row[m] || ''}
-                      onChange={e => updateCell(row.id, m, e.target.value)}
-                      className="h-8 text-xs text-center border-slate-200 w-20"
+                  <td key={m} className="px-1 py-1.5 w-[76px]">
+                    <FormattedNumberInput
+                      value={row[m] || 0}
+                      onChange={v => updateCell(row.id, m, v)}
+                      className="h-8 text-xs text-center border-slate-200 w-full px-1"
                       placeholder="0"
                       disabled={disabled}
-                      dir="ltr"
                     />
                   </td>
                 ))}
-                <td className="px-2 py-1.5 text-center font-semibold text-emerald-700">
+                <td className="px-2 py-1.5 text-center font-semibold text-emerald-700 whitespace-nowrap">
                   ₪{getRowAvg(row).toLocaleString()}
                 </td>
                 {!disabled && (
