@@ -6,7 +6,7 @@ import { he } from 'date-fns/locale';
 import {
   ChevronLeft, ChevronRight, Wallet, Receipt,
   Plus, Trash2, AlertTriangle, CheckCircle,
-  Target, Clock, FileText, Image, CreditCard, PenLine
+  Target, Clock, FileText, Image, CreditCard, PenLine, ClipboardPaste
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import PDFExpenseImport from './PDFExpenseImport';
 import ImageCreditImport from './ImageCreditImport';
 import ExpenseTrackingTable from './ExpenseTrackingTable';
+import CsvTrackingImport from './CsvTrackingImport';
 import { EXPENSE_CATEGORIES, ALL_EXPENSE_ITEMS, FIXED_EXPENSE_ITEMS, getCategoryByKey, getItemWeekAmount, setItemWeekAmount, getItemMonthTotal, getCarriedFixedExpenses } from './expenseCategories';
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import WeeklyVariableTracker, { getFinMonthAnchor } from './WeeklyVariableTracker';
@@ -53,6 +54,7 @@ export default function ExpenseTracking({ userId }) {
     return new Date(finYear, finMonth, 1);
   });
   const [showPDFImportDialog, setShowPDFImportDialog] = useState(false);
+  const [showCsvImportDialog, setShowCsvImportDialog] = useState(false);
   const [showImageImportDialog, setShowImageImportDialog] = useState(false);
   const [showCreditDialog, setShowCreditDialog] = useState(false);
   const [showManualDialog, setShowManualDialog] = useState(false);
@@ -526,6 +528,62 @@ export default function ExpenseTracking({ userId }) {
     scheduleSave();
   };
 
+  // Import from pasted text (same CSV format as the financial reflection).
+  // Each transaction lands in the month record and week its date belongs to.
+  const applyTrackingImport = async (monthsPayload) => {
+    const trackingQueryKey = ['expenseTracking', userId, currentUser?.id, isViewingOther, isAdvisorOrAdmin];
+    const scope = { clientUserId: userId, clientEmail: viewingClientEmail || undefined };
+
+    for (const m of monthsPayload) {
+      const existing = (allTracking || []).find(t => t.month === m.monthKey);
+      const mergedFixed = { ...(existing?.fixed_expenses || {}) };
+
+      m.items.forEach(({ item, weeks }) => {
+        const total = weeks.reduce((s, v) => s + (Number(v) || 0), 0);
+        if (isItemFixed(item)) {
+          mergedFixed[item] = total;
+        } else {
+          let entry = mergedFixed[item];
+          weeks.forEach((amt, wi) => { if (amt > 0) entry = setItemWeekAmount(entry, wi + 1, amt); });
+          mergedFixed[item] = entry;
+        }
+      });
+
+      if (m.monthKey === currentMonth) {
+        // The month on screen is persisted through the regular save path.
+        const cur = trackingDataRef.current;
+        const next = {
+          ...cur,
+          fixed_expenses: mergedFixed,
+          actual_income: m.income != null ? m.income : cur.actual_income,
+        };
+        trackingDataRef.current = next;
+        baseFixedTotalsRef.current = totalsOf(mergedFixed);
+        setTrackingData(next);
+      } else {
+        const data = { month: m.monthKey, fixed_expenses: mergedFixed };
+        if (m.income != null) data.actual_income = m.income;
+        const saved = await saveRecord({
+          entity: 'ExpenseTracking',
+          data,
+          recordId: existing?.id,
+          scope,
+        });
+        if (saved?.id) {
+          queryClient.setQueryData(trackingQueryKey, (old = []) => {
+            const exists = old.find(t => t.id === saved.id);
+            if (exists) return old.map(t => (t.id === saved.id ? { ...t, ...saved } : t));
+            return [...old, saved];
+          });
+        }
+      }
+    }
+
+    if (monthsPayload.some(m => m.monthKey === currentMonth)) {
+      await performSaveRef.current();
+    }
+  };
+
   const overrideWriteRef = useRef(Promise.resolve());
 
   const persistFixedOverride = async (itemName, nextFixed) => {
@@ -770,7 +828,10 @@ export default function ExpenseTracking({ userId }) {
 
       {/* Monthly cycle start day toggle + import actions — single row */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 order-2 sm:order-1">
+        <div className="flex items-center gap-1.5 order-2 sm:order-1 flex-wrap">
+          <Button onClick={() => setShowCsvImportDialog(true)} variant="outline" size="sm" className="h-8 text-xs border-[#105330] text-[#105330] hover:bg-[#105330]/5 px-2.5">
+            <ClipboardPaste className="w-3.5 h-3.5 ml-1" />ייבוא מטקסט
+          </Button>
           <Button onClick={() => setShowManualDialog(true)} variant="outline" size="sm" className="h-8 text-xs border-green-500 text-green-700 hover:bg-green-50 px-2.5">
             <PenLine className="w-3.5 h-3.5 ml-1" />עדכון ידני
           </Button>
@@ -1152,6 +1213,13 @@ export default function ExpenseTracking({ userId }) {
           });
           handleExpenseTableChange(newCatExpenses);
         }}
+      />
+
+      <CsvTrackingImport
+        open={showCsvImportDialog}
+        onOpenChange={setShowCsvImportDialog}
+        cycleStart={cycleStart}
+        onApply={applyTrackingImport}
       />
     </div>
   );

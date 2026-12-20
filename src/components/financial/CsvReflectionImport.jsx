@@ -5,38 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { Loader2, AlertCircle, ClipboardPaste } from 'lucide-react';
-import { ALL_EXPENSE_ITEMS, EXPENSE_CATEGORIES } from './expenseCategories';
+import { EXPENSE_CATEGORIES } from './expenseCategories';
 import { parseReflectionCsv, monthIndexForDate, monthRangeLabels, summarizeByMonth } from '@/lib/csvReflectionImport';
+import { classifyExpenseNames } from '@/lib/expenseClassification';
 import CsvReflectionReview from './CsvReflectionReview';
 
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const sumMonths = (arr) => arr.reduce((s, v) => s + (Number(v) || 0), 0);
-
-const buildPrompt = (names, mappingNote = '') => `אתה מומחה לניתוח פיננסי. קיבלת רשימת שמות בתי עסק/מקורות מתנועות חשבון בנק וכרטיס אשראי בישראל.
-
-## משימתך: סווג כל שם לרשומה אחת מרשימת הסעיפים (השתמש בשם המדויק מהרשימה):
-${ALL_EXPENSE_ITEMS.join(', ')}
-
-## התאמות נפוצות:
-- יוחננוף/שופרסל/רמי לוי/יש חסד/קרפור/מרקט/אלונית/פירות → מזון ומכולת
-- סופר פארם/גוד פארם/מכבי פארם/ניו פארם → סופר פארם
-- WOLT/פיצה/מקדונלדס/ארומה/בורגרים/שווארמה/קפה/מסעדה/מזנון/סנדביץ → בילויים ומסעדות
-- זארה/ZARA/פוקס/אדידס/דלתא/שילב/ביגוד/אופנה/נעליים/סטרדיווריוס/סלקשיין/TCP/שיין → בגדים ונעליים
-- SHEIN/ALIEXPRESS/NEXT/ZARA ONLINE → בגדים ונעליים
-- NETFLIX/APPLE.COM → טלויזיה ואינטרנט
-- דלק/פז/סונול/חניה/חניון → דלק וחניה
-- ביטוח ישיר-חיים → ביטוחי חיים
-- שרותי בריאות כללית → קופת חולים
-- יהב/דמי כרטיס/תנועת מס/עמלה → עמלות וריביות בנקים
-- משיכה מבנקט → מזומן
-- מלון/קראון פלזה/חופשה → חופשה / טיול
-- ביטוח לאומי → ביטוח לאומי
-- קרביץ/משחקיות/צעצוע → חוגים וקייטנות
-- קניות לבית/ריהוט/סופר אלונית → מזון ומכולת
-- אם שם הוא העברה בנקאית או שם של אדם → הוראות קבע
-- אם אינך בטוח → אחר${mappingNote}
-
-החזר JSON תקין בלבד עם סיווג לכל שם ברשימה.`;
 
 export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
   const [step, setStep] = useState('input');
@@ -56,19 +31,6 @@ export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
     staleTime: 60000,
   });
 
-  const normalizeItem = (raw) => {
-    const value = String(raw || '').trim();
-    if (ALL_EXPENSE_ITEMS.includes(value)) return value;
-    const found = ALL_EXPENSE_ITEMS.find(i => value && (i.includes(value) || value.includes(i)));
-    return found || 'אחר';
-  };
-
-  const getPrompt = (names) => {
-    if (!expenseMappings.length) return buildPrompt(names);
-    const lines = expenseMappings.map(m => `- "${m.keyword}" → ${m.target_item}`).join('\n');
-    return buildPrompt(names, `\n\n## מיפויים מותאמים אישית (עדיפות גבוהה):\n${lines}`);
-  };
-
   const analyze = async () => {
     setError('');
     const result = parseReflectionCsv(text);
@@ -85,28 +47,7 @@ export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
     const expenseNames = [...new Set(result.transactions.filter(t => t.type === 'expense' && t.name).map(t => t.name))];
     let classification = {};
     try {
-      if (expenseNames.length > 0) {
-        const res = await base44.integrations.Core.InvokeLLM({
-          prompt: getPrompt(expenseNames) + `\n\nרשימת השמות לסיווג:\n${expenseNames.join('\n')}`,
-          response_json_schema: {
-            type: 'object',
-            properties: {
-              classifications: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: { name: { type: 'string' }, item: { type: 'string' } },
-                  required: ['name', 'item'],
-                },
-              },
-            },
-            required: ['classifications'],
-          },
-        });
-        (res?.classifications || []).forEach(c => {
-          if (c?.name) classification[c.name] = normalizeItem(c.item);
-        });
-      }
+      classification = await classifyExpenseNames(expenseNames, expenseMappings);
     } catch (e) {
       setError('שגיאה בסיווג ההוצאות. נסה שוב.');
       setStep('input');
