@@ -47,6 +47,8 @@ export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
   const [months, setMonths] = useState([{ income: 0, expense: 0 }, { income: 0, expense: 0 }, { income: 0, expense: 0 }]);
   const [expenseGroups, setExpenseGroups] = useState([]);
   const [incomeGroups, setIncomeGroups] = useState([]);
+  const [applyBalance, setApplyBalance] = useState(true);
+  const [applyCreditCard, setApplyCreditCard] = useState(true);
 
   const { data: expenseMappings = [] } = useQuery({
     queryKey: ['expenseMappings'],
@@ -70,8 +72,9 @@ export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
   const analyze = async () => {
     setError('');
     const result = parseReflectionCsv(text);
-    if (!result.transactions.length) {
-      setError('לא נמצאו תנועות בטקסט. הדבק את הטקסט המלא כולל שורות ההוצאות וההכנסות.');
+    const hasBalances = result.summary.checkingBalance != null || result.summary.creditCardTotal != null;
+    if (!result.transactions.length && !hasBalances) {
+      setError('לא נמצאו תנועות או יתרות בטקסט. הדבק את הטקסט המלא (פירוט תנועות ו/או יתרות ועו״ש וחיובי אשראי).');
       return;
     }
     setParsed(result);
@@ -167,31 +170,44 @@ export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
   };
 
   const handleApply = () => {
-    const expenses = {};
-    expenseGroups.filter(g => g.confirmed).forEach(g => {
-      const catKey = categoryKeyForItem(g.item);
-      if (!expenses[catKey]) expenses[catKey] = {};
-      const prev = expenses[catKey][g.item] || { month1: 0, month2: 0, month3: 0 };
-      expenses[catKey][g.item] = {
-        month1: round2(prev.month1 + g.months[0]),
-        month2: round2(prev.month2 + g.months[1]),
-        month3: round2(prev.month3 + g.months[2]),
-      };
-    });
+    const payload = {};
+    const hasTransactions = (parsed?.transactions?.length || 0) > 0;
 
-    const incomeRows = incomeGroups.filter(g => g.confirmed).map((g, i) => ({
-      id: `inc_csv_${Date.now()}_${i}`,
-      name: g.name,
-      category: 'personal',
-      month1: round2(g.months[0]),
-      month2: round2(g.months[1]),
-      month3: round2(g.months[2]),
-      month4: 0,
-      month5: 0,
-      month6: 0,
-    }));
+    if (hasTransactions) {
+      const expenses = {};
+      expenseGroups.filter(g => g.confirmed).forEach(g => {
+        const catKey = categoryKeyForItem(g.item);
+        if (!expenses[catKey]) expenses[catKey] = {};
+        const prev = expenses[catKey][g.item] || { month1: 0, month2: 0, month3: 0 };
+        expenses[catKey][g.item] = {
+          month1: round2(prev.month1 + g.months[0]),
+          month2: round2(prev.month2 + g.months[1]),
+          month3: round2(prev.month3 + g.months[2]),
+        };
+      });
 
-    onApply({ incomeRows, expenses });
+      const incomeRows = incomeGroups.filter(g => g.confirmed).map((g, i) => ({
+        id: `inc_csv_${Date.now()}_${i}`,
+        name: g.name,
+        category: 'personal',
+        month1: round2(g.months[0]),
+        month2: round2(g.months[1]),
+        month3: round2(g.months[2]),
+        month4: 0,
+        month5: 0,
+        month6: 0,
+      }));
+
+      payload.incomeRows = incomeRows;
+      payload.expenses = expenses;
+    }
+
+    const cb = parsed?.summary?.checkingBalance;
+    if (applyBalance && cb != null) payload.checkingBalance = cb;
+    const cc = parsed?.summary?.creditCardTotal;
+    if (applyCreditCard && cc != null) payload.creditCardTotal = cc;
+
+    onApply(payload);
     handleClose();
   };
 
@@ -201,6 +217,8 @@ export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
     setParsed(null);
     setExpenseGroups([]);
     setIncomeGroups([]);
+    setApplyBalance(true);
+    setApplyCreditCard(true);
     onOpenChange(false);
   };
 
@@ -234,7 +252,8 @@ export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
               <p>
                 הטקסט מפורק לשורות תנועה לפי מחזור חיוב (מ-10 לחודש עד ה-9 לחודש הבא):
                 חודש 1, חודש 2, חודש 3. ההוצאות מסווגות לסעיפים, וההכנסות לפי מקור.
-                הייבוא יחליף את נתוני ההוצאות וההכנסות בשיקוף.
+                אם הטקסט כולל גם יתרת עו״ש וחיובי אשראי — הם ימולאו בשדות הרלוונטיים.
+                ניתן להדביק הכל ביחד או כל חלק בנפרד. הייבוא יחליף את נתוני ההוצאות וההכנסות בשיקוף.
               </p>
             </div>
             <Button onClick={analyze} disabled={!text.trim()} className="w-full bg-[#105330] hover:bg-[#0d4027]">
@@ -256,8 +275,13 @@ export default function CsvReflectionImport({ open, onOpenChange, onApply }) {
             periodLabels={labels}
             summary={parsed.summary}
             months={months}
+            hasTransactions={parsed.transactions.length > 0}
             expenseGroups={expenseGroups}
             incomeGroups={incomeGroups}
+            applyBalance={applyBalance}
+            applyCreditCard={applyCreditCard}
+            onToggleBalance={() => setApplyBalance(v => !v)}
+            onToggleCreditCard={() => setApplyCreditCard(v => !v)}
             onExpenseItemChange={changeExpenseItem}
             onExpenseToggle={toggleExpense}
             onIncomeToggle={toggleIncome}

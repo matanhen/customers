@@ -9,6 +9,7 @@ import { resolvePensionForMonth, currentMonth } from '@/lib/pension';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Cell } from 'recharts';
@@ -32,9 +33,8 @@ export default function FinancialReflection({ userId }) {
   const [expenses, setExpenses] = useState({});
   const [maleAge, setMaleAge] = useState('');
   const [femaleAge, setFemaleAge] = useState('');
-  const [checkingBalance, setCheckingBalance] = useState('');
+  const [checkingBalance, setCheckingBalance] = useState(null);
   const [creditCardTotal, setCreditCardTotal] = useState(0);
-  const [creditCardDisplay, setCreditCardDisplay] = useState('');
   const [showPDFImportDialog, setShowPDFImportDialog] = useState(false);
   const [showImageImportDialog, setShowImageImportDialog] = useState(false);
   const [showCsvImportDialog, setShowCsvImportDialog] = useState(false);
@@ -141,10 +141,8 @@ export default function FinancialReflection({ userId }) {
 
     setMaleAge(reflection?.male_age ? String(reflection.male_age) : '');
     setFemaleAge(reflection?.female_age ? String(reflection.female_age) : '');
-    setCheckingBalance(reflection?.checking_account_balance != null ? String(reflection.checking_account_balance) : '');
-    const cc = reflection?.credit_card_total || 0;
-    setCreditCardTotal(cc);
-    setCreditCardDisplay(cc > 0 ? String(cc) : '');
+    setCheckingBalance(reflection?.checking_account_balance ?? null);
+    setCreditCardTotal(reflection?.credit_card_total || 0);
 
     setDataLoaded(true);
   }, [reflection, reflectionLoading]);
@@ -192,7 +190,7 @@ export default function FinancialReflection({ userId }) {
     credit_card_total: creditCardTotal,
     male_age: parseInt(maleAge) || null,
     female_age: parseInt(femaleAge) || null,
-    checking_account_balance: checkingBalance !== '' ? parseFloat(checkingBalance) : null,
+    checking_account_balance: checkingBalance,
     ...overrides,
   });
 
@@ -256,10 +254,9 @@ export default function FinancialReflection({ userId }) {
             </div>
             <div className="space-y-2">
               <Label className="text-slate-700 font-semibold">יתרת עובר ושב נוכחית</Label>
-              <Input
-                type="number"
-                value={checkingBalance}
-                onChange={e => { setCheckingBalance(e.target.value); triggerAutoSave({ checking_account_balance: parseFloat(e.target.value) || null }); }}
+              <FormattedNumberInput
+                value={checkingBalance ?? ''}
+                onChange={v => { setCheckingBalance(v); triggerAutoSave({ checking_account_balance: v }); }}
                 placeholder="יכול להיות במינוס, לדוגמה: -5000"
                 disabled={isViewingOther && !isAdvisorOrAdmin}
               />
@@ -269,17 +266,12 @@ export default function FinancialReflection({ userId }) {
                 <Receipt className="w-4 h-4 text-orange-500" />
                 סך הכל חיוב אשראי נוכחי
               </Label>
-              <Input
-                type="text" inputMode="numeric" value={creditCardDisplay}
-                onChange={e => {
-                  const raw = e.target.value.replace(/[^0-9]/g, '');
-                  const num = parseInt(raw, 10) || 0;
-                  setCreditCardTotal(num); setCreditCardDisplay(raw);
-                  triggerAutoSave({ credit_card_total: num });
-                }}
+              <FormattedNumberInput
+                value={creditCardTotal}
+                onChange={v => { setCreditCardTotal(v); triggerAutoSave({ credit_card_total: v }); }}
                 placeholder="₪ הזן סכום"
                 className="border-orange-200 focus-visible:ring-orange-400"
-                disabled={isViewingOther && !isAdvisorOrAdmin} dir="ltr"
+                disabled={isViewingOther && !isAdvisorOrAdmin}
               />
             </div>
           </div>
@@ -322,7 +314,7 @@ export default function FinancialReflection({ userId }) {
             creditCardTotal,
             maleAge,
             femaleAge,
-            checkingBalance: checkingBalance !== '' ? parseFloat(checkingBalance) || 0 : 0,
+            checkingBalance: Number(checkingBalance) || 0,
             clientName: documentName,
           })}
         />
@@ -472,10 +464,13 @@ export default function FinancialReflection({ userId }) {
       <CsvReflectionImport
         open={showCsvImportDialog}
         onOpenChange={setShowCsvImportDialog}
-        onApply={({ incomeRows: rows, expenses: exp }) => {
-          setIncomeRows(rows);
-          setExpenses(exp);
-          saveMutation.mutate({ income_rows: rows, expenses: exp });
+        onApply={({ incomeRows: rows, expenses: exp, checkingBalance: cb, creditCardTotal: cc }) => {
+          const patch = {};
+          if (rows) { setIncomeRows(rows); patch.income_rows = rows; }
+          if (exp) { setExpenses(exp); patch.expenses = exp; }
+          if (cb !== undefined) { setCheckingBalance(cb); patch.checking_account_balance = cb; }
+          if (cc !== undefined) { setCreditCardTotal(cc); patch.credit_card_total = cc; }
+          saveMutation.mutate(patch);
         }}
       />
 

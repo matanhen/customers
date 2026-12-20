@@ -30,6 +30,15 @@ const toNumber = (v) => {
   return Number.isNaN(n) ? 0 : n;
 };
 
+// Returns a number only when the cell really holds an amount (null for headers/ids).
+const parseAmount = (v) => {
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (!/\d/.test(s)) return null;
+  const n = parseFloat(s.replace(/[^\d.-]/g, ''));
+  return Number.isNaN(n) ? null : n;
+};
+
 function parseDate(s) {
   const m = DATE_RE.exec(String(s || '').trim());
   if (!m) return null;
@@ -41,8 +50,13 @@ function parseDate(s) {
 export function parseReflectionCsv(text) {
   const lines = String(text || '').split(/\r?\n/);
   const transactions = [];
-  const summary = { totalIncome: null, totalExpense: null, avgIncome: null, avgExpense: null };
+  const summary = {
+    totalIncome: null, totalExpense: null, avgIncome: null, avgExpense: null,
+    checkingBalance: null, creditCardTotal: null,
+  };
   let period = null;
+  let balanceRegistered = null;
+  let balanceAvailable = null;
 
   for (const raw of lines) {
     const line = raw.trim();
@@ -64,13 +78,27 @@ export function parseReflectionCsv(text) {
     if (cells.length >= 2) {
       const label = cells[0];
       const val = toNumber(cells[1]);
+      const amount = parseAmount(cells[1]);
       if (/הכנסות שוטפות/.test(label)) summary.totalIncome = val;
       else if (/הוצאות שוטפות/.test(label)) summary.totalExpense = val;
       else if (/ממוצע הכנסות/.test(label)) summary.avgIncome = val;
       else if (/ממוצע הוצאות/.test(label)) summary.avgExpense = val;
+      else if (/חיובי כרטיסים מחוברים/.test(label) && amount != null) {
+        summary.creditCardTotal = Math.abs(amount);
+      } else if (/חיוב מוערך|חיובי אשראי צפויים/.test(label) && amount != null && summary.creditCardTotal == null) {
+        summary.creditCardTotal = Math.abs(amount);
+      }
     }
 
     if (cells.length >= 4) {
+      const label0 = cells[0];
+      if (/^יתר/.test(label0)) {
+        const bal = parseAmount(cells[3]);
+        if (bal != null) {
+          if (/רשומה/.test(label0)) balanceRegistered = bal;
+          else if (/זמינה/.test(label0) && balanceAvailable == null) balanceAvailable = bal;
+        }
+      }
       const date = parseDate(cells[0]);
       const kind = cells[2];
       const amount = toNumber(cells[3]);
@@ -94,6 +122,8 @@ export function parseReflectionCsv(text) {
     const first = transactions.reduce((a, t) => (t.ts < a.ts ? t : a));
     period = { start: { day: first.day, month: first.month, year: first.year, ts: first.ts }, end: null };
   }
+
+  summary.checkingBalance = balanceRegistered != null ? balanceRegistered : balanceAvailable;
 
   return { period, summary, transactions };
 }
