@@ -6,8 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { countActiveIncomeMonths, incomeRowAverage } from '@/lib/incomeAverage';
 
-const MONTHS = ['month1','month2','month3','month4','month5','month6'];
-const MONTH_LABELS = ['חודש 1','חודש 2','חודש 3','חודש 4','חודש 5','חודש 6'];
+const MONTHS = ['month1','month2','month3'];
+const MONTH_LABELS = ['חודש 1','חודש 2','חודש 3'];
 
 const DEFAULT_ROWS = [
   { id: 'income_male', name: 'הכנסות (גבר)', category: 'personal', locked: false },
@@ -67,7 +67,7 @@ export default function IncomeTable({ rows, onChange, pensionMaleMonthly = 0, pe
     <div className="mb-6">
       <div className={`px-4 py-2 rounded-t-lg font-bold text-white text-sm ${color}`}>{label}</div>
       <div className="border border-slate-200 rounded-b-lg overflow-x-auto">
-        <table className="w-full min-w-[700px] text-sm">
+        <table className="w-full min-w-[520px] text-sm">
           <thead>
             <tr className="bg-slate-50">
               <th className="text-right px-3 py-2 font-semibold text-slate-600 w-40">מקור הכנסה</th>
@@ -124,7 +124,7 @@ export default function IncomeTable({ rows, onChange, pensionMaleMonthly = 0, pe
   return (
     <Card className="border-0 shadow-xl shadow-slate-200/50 bg-white/80" dir="rtl">
       <CardHeader className="pb-3">
-        <CardTitle className="text-slate-800 text-lg">טבלת הכנסות - 6 חודשים אחרונים</CardTitle>
+        <CardTitle className="text-slate-800 text-lg">טבלת הכנסות - 3 חודשים אחרונים</CardTitle>
       </CardHeader>
       <CardContent className="space-y-2">
         {renderSection(personalRows, 'הכנסות מיגיעה אישית', 'bg-emerald-600')}
