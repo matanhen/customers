@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { pickBestRecord } from '@/lib/pickBestRecord';
 import { saveRecord, loadRecords } from '@/lib/dataGateway';
+import { incomeTableAverage } from '@/lib/incomeAverage';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Target, FileDown, Loader2, ChevronDown, ChevronUp, Edit3, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -20,7 +21,6 @@ import { useAutoSave } from '@/hooks/useAutoSave';
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import { useToast } from '@/components/ui/use-toast';
 
-const MONTHS = ['month1','month2','month3','month4','month5','month6'];
 
 const HEBREW_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
 function formatMonthLabel(m) {
@@ -42,7 +42,7 @@ function calcSituation(reflection, monthBalance, latestPlan, investments) {
   if (reflection) {
     const rows = (reflection.income_rows || []).filter(r => r?.id !== 'pension_male' && r?.id !== 'pension_female');
     if (rows.length === 0 && !reflection.incomes) missing.push('הכנסות בשיקוף הפיננסי');
-    income = Math.round(rows.reduce((s, r) => s + MONTHS.reduce((a, m) => a + (r[m] || 0), 0) / 6, 0));
+    income = Math.round(incomeTableAverage(rows));
   } else {
     missing.push('שיקוף פיננסי — הכנסות');
   }

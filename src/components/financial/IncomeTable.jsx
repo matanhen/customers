@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { countActiveIncomeMonths, incomeRowAverage } from '@/lib/incomeAverage';
 
 const MONTHS = ['month1','month2','month3','month4','month5','month6'];
 const MONTH_LABELS = ['חודש 1','חודש 2','חודש 3','חודש 4','חודש 5','חודש 6'];
@@ -50,7 +51,8 @@ export default function IncomeTable({ rows, onChange, pensionMaleMonthly = 0, pe
     onChange(activeRows.filter(r => r.id !== rowId));
   };
 
-  const getRowAvg = (row) => Math.round(MONTHS.reduce((s, m) => s + (row[m] || 0), 0) / 6);
+  const avgDivisor = countActiveIncomeMonths(activeRows);
+  const getRowAvg = (row) => Math.round(incomeRowAverage(row, avgDivisor));
 
   const personalRows = activeRows.filter(r => r.category === 'personal');
   const investmentRows = activeRows.filter(r => r.category === 'investment');

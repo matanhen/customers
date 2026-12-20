@@ -3,7 +3,7 @@ import { base44 } from '@/api/base44Client';
 import { pickBestRecord } from '@/lib/pickBestRecord';
 import { saveRecord, loadRecords } from '@/lib/dataGateway';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { DollarSign, Receipt, TrendingUp, TrendingDown, Save, Check, FileText, Image } from 'lucide-react';
+import { DollarSign, Receipt, TrendingUp, TrendingDown, Save, Check, FileText, Image, ClipboardPaste } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { resolvePensionForMonth, currentMonth } from '@/lib/pension';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,6 +14,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Cell } from 'recharts';
 import PDFReflectionImport from './PDFReflectionImport';
 import ImageCreditImport from './ImageCreditImport';
+import CsvReflectionImport from './CsvReflectionImport';
+import { incomeTableAverage } from '@/lib/incomeAverage';
 import IncomeTable from './IncomeTable';
 import ExpensesTable from './ExpensesTable';
 import FinancialForecast from './FinancialForecast';
@@ -35,6 +37,7 @@ export default function FinancialReflection({ userId }) {
   const [creditCardDisplay, setCreditCardDisplay] = useState('');
   const [showPDFImportDialog, setShowPDFImportDialog] = useState(false);
   const [showImageImportDialog, setShowImageImportDialog] = useState(false);
+  const [showCsvImportDialog, setShowCsvImportDialog] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -196,9 +199,7 @@ export default function FinancialReflection({ userId }) {
   // Calculations - net income excludes pension rows (auto-filled)
   const safeIncomeRows = Array.isArray(incomeRows) ? incomeRows : [];
   const nonPensionRows = safeIncomeRows.filter(r => r?.id !== 'pension_male' && r?.id !== 'pension_female');
-  const incomeNet = Math.round(nonPensionRows.reduce((s, r) => {
-    return s + (r ? MONTHS.reduce((a, m) => a + (r[m] || 0), 0) / 6 : 0);
-  }, 0));
+  const incomeNet = Math.round(incomeTableAverage(nonPensionRows));
   const incomeTotal = incomeNet + pensionMaleMonthly + pensionFemaleMonthly;
 
   const safeExpenses = expenses && typeof expenses === 'object' && !Array.isArray(expenses) ? expenses : {};
@@ -288,6 +289,9 @@ export default function FinancialReflection({ userId }) {
       {/* Action Buttons */}
       {(!isViewingOther || isAdvisorOrAdmin) && (
         <div className="flex justify-end items-center gap-3 flex-wrap">
+          <Button onClick={() => setShowCsvImportDialog(true)} variant="outline" className="border-emerald-400 text-emerald-700 hover:bg-emerald-50">
+            <ClipboardPaste className="w-4 h-4 ml-2" />ייבוא מטקסט
+          </Button>
           <Button onClick={() => setShowImageImportDialog(true)} variant="outline" className="border-purple-400 text-purple-600 hover:bg-purple-50">
             <Image className="w-4 h-4 ml-2" />ייבוא מתמונה
           </Button>
@@ -462,6 +466,16 @@ export default function FinancialReflection({ userId }) {
           });
           setExpenses(next);
           saveMutation.mutate({ expenses: next });
+        }}
+      />
+
+      <CsvReflectionImport
+        open={showCsvImportDialog}
+        onOpenChange={setShowCsvImportDialog}
+        onApply={({ incomeRows: rows, expenses: exp }) => {
+          setIncomeRows(rows);
+          setExpenses(exp);
+          saveMutation.mutate({ income_rows: rows, expenses: exp });
         }}
       />
 

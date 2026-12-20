@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { base44 } from '@/api/base44Client';
 import { pickBestRecord } from '@/lib/pickBestRecord';
+import { incomeTableAverage } from '@/lib/incomeAverage';
 import { useQuery } from '@tanstack/react-query';
 import { format, subMonths } from 'date-fns';
 import { he } from 'date-fns/locale';
@@ -70,8 +71,7 @@ export default function BeforeAfterComparison({ userId }) {
     let incomeAvg = 0;
     if (Array.isArray(reflection.income_rows) && reflection.income_rows.length > 0) {
       const nonPensionRows = reflection.income_rows.filter(r => r?.id !== 'pension_male' && r?.id !== 'pension_female');
-      const incomeSum = nonPensionRows.reduce((s, r) => s + (r ? MONTHS6.reduce((a, m) => a + (r[m] || 0), 0) / 6 : 0), 0);
-      incomeAvg = Math.round(incomeSum);
+      incomeAvg = Math.round(incomeTableAverage(nonPensionRows));
     } else if (reflection.incomes) {
       const incomes = reflection.incomes || {};
       const incomeSum = MONTHS6.reduce((s, m) => s + (incomes[m] || 0), 0);

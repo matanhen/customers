@@ -1,4 +1,5 @@
 import { EXPENSE_CATEGORIES } from './expenseCategories';
+import { incomeTableAverage, incomeRowAverage, countActiveIncomeMonths } from '@/lib/incomeAverage';
 
 // Printable HTML documents used when a monthly plan / balance PDF is sent to the
 // advisor automation (rendered to PDF in the browser).
@@ -226,10 +227,10 @@ export function buildReflectionHtml({
   creditCardTotal = 0, maleAge = null, femaleAge = null, checkingBalance = 0,
   clientName = '',
 }) {
-  const MONTHS6 = ['month1','month2','month3','month4','month5','month6'];
   const safeRows = Array.isArray(incomeRows) ? incomeRows : [];
   const nonPension = safeRows.filter(r => r?.id !== 'pension_male' && r?.id !== 'pension_female');
-  const incomeNet = Math.round(nonPension.reduce((s, r) => s + MONTHS6.reduce((a, m) => a + (r[m] || 0), 0) / 6, 0));
+  const incomeNet = Math.round(incomeTableAverage(nonPension));
+  const incomeDivisor = countActiveIncomeMonths(nonPension);
   const incomeTotal = incomeNet + (Number(pensionMaleMonthly) || 0) + (Number(pensionFemaleMonthly) || 0);
 
   const safeExp = expenses && typeof expenses === 'object' && !Array.isArray(expenses) ? expenses : {};
@@ -245,7 +246,7 @@ export function buildReflectionHtml({
   const cashFlow = incomeNet - expenseTotal;
 
   const incomeRowsHtml = safeRows.length ? rowsTable(safeRows.map(r => {
-    const avg = Math.round(MONTHS6.reduce((a, m) => a + (r[m] || 0), 0) / 6);
+    const avg = Math.round(incomeRowAverage(r, incomeDivisor));
     return { label: r.name || '—', sub: r.category === 'investment' ? 'הכנסה מהשקעות' : '', value: fmt(avg) };
   })) : '<p style="color:#94a3b8;margin:0 0 14px 0;">אין הכנסות</p>';
 
