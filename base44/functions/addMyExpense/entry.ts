@@ -51,6 +51,80 @@ export default async function(req) {
     if (!amount || isNaN(amount) || amount <= 0) {
       return Response.json({ error: 'נדרש סכום חיובי' }, { status: 400 });
     }
+    // Everything is decided on the Israel clock: the entry always belongs to the
+    // month and the financial week the client sees in the app right now.
+    const now = new Date();
+
+    // The client's own monthly cycle (10th or 1st). Read from their account record
+    // when the identified object doesn't carry it, so the week is never guessed.
+    let cycleStart = Number(user.cycle_start_day) || 10;
+    if (!user.cycle_start_day && user.id) {
+      try {
+        const fresh = await base44.asServiceRole.entities.User.get(user.id);
+        if (fresh?.cycle_start_day) cycleStart = Number(fresh.cycle_start_day) || 10;
+      } catch (e) { /* keep the default */ }
+    }
+    // The financial month (cycle month) — on days 1-9 with a 10th-of-month cycle the
+    // entry still belongs to the previous month's record, week 4.
+    const month = getFinMonth(now, cycleStart);
+    const week = getCurrentFinWeek(now, cycleStart);
+    const weekRangeLabel = getWeekRangeLabel(week, cycleStart, now);
+    const todayLabel = getIsraelDateLabel(now);
+
+    // Income entry ("הכנסה 200") — added on top of the month's actual income.
+    const typeRaw = String(body.type || body.entry_type || body.kind || '').trim().toLowerCase();
+    const isIncome = typeRaw === 'income' || typeRaw === 'הכנסה' || body.is_income === true;
+    if (isIncome) {
+      const incomeOwnerIds = await resolveOwnerIds(base44, { clientUserId: user.id, clientEmail: user.email });
+      if (!incomeOwnerIds.length) incomeOwnerIds.push(effectiveUserId);
+      const incomeExisting = await loadAll(base44, 'ExpenseTracking', incomeOwnerIds, { month });
+      const incomeCanonical = pickBest(incomeExisting);
+      const previousIncome = Number(incomeCanonical?.actual_income) || 0;
+      const newIncome = previousIncome + amount;
+
+      await safeSave(base44, {
+        entity: 'ExpenseTracking',
+        ownerIds: incomeOwnerIds,
+        clientEmail: user.email || '',
+        recordId: incomeCanonical?.id || null,
+        patch: { month, actual_income: newIncome },
+        reason: 'whatsapp',
+        source: 'whatsapp',
+        actor: 'whatsapp',
+      });
+
+      const [incYear, incMonth] = month.split('-');
+      const incHebrewMonth = HEBREW_MONTHS[parseInt(incMonth) - 1] || '';
+      const incomeSource = (body.item_name || body.item || body.source || '').toString().trim();
+      const fmtIncome = (v) => Math.round(v).toLocaleString('he-IL');
+      const pendingIncomeNote = accountPending
+        ? '\n\n💡 כדי לראות את ההכנסה במעקב החודשי באפליקציה, יש להיכנס פעם אחת למערכת:\nhttps://customers.matanhen.com'
+        : '';
+      const incomeMessage =
+        `ההכנסה תועדה בהצלחה ✅\n` +
+        `תאריך: ${todayLabel}\n` +
+        `חודש ${incHebrewMonth} ${incYear}\n\n` +
+        (incomeSource ? `מקור: ${incomeSource}\n` : '') +
+        `סכום: ${fmtIncome(amount)} ₪\n` +
+        `סה"כ הכנסות בפועל בחודש ${incHebrewMonth}: ${fmtIncome(newIncome)} ₪\n` +
+        ` האם יש עוד משהו שאוכל לעזור איתו? 😊` +
+        pendingIncomeNote;
+
+      return Response.json({
+        success: true,
+        type: 'income',
+        month,
+        week,
+        week_label: weekRangeLabel,
+        date_label: todayLabel,
+        amount,
+        previous_income: previousIncome,
+        actual_income: newIncome,
+        confirmation_message: incomeMessage,
+        account_pending: accountPending,
+      });
+    }
+
     const rawItemName = (body.item_name || body.item || '').toString().trim();
     if (!rawItemName) {
       return Response.json({ error: 'נדרש שם סעיף הוצאה' }, { status: 400 });
@@ -98,25 +172,6 @@ export default async function(req) {
       } catch (e) { /* non-critical — the amount is still recorded below */ }
     }
 
-    // Everything is decided on the Israel clock: the expense always belongs to the
-    // month and the financial week the client sees in the app right now.
-    const now = new Date();
-
-    // The client's own monthly cycle (10th or 1st). Read from their account record
-    // when the identified object doesn't carry it, so the week is never guessed.
-    let cycleStart = Number(user.cycle_start_day) || 10;
-    if (!user.cycle_start_day && user.id) {
-      try {
-        const fresh = await base44.asServiceRole.entities.User.get(user.id);
-        if (fresh?.cycle_start_day) cycleStart = Number(fresh.cycle_start_day) || 10;
-      } catch (e) { /* keep the default */ }
-    }
-    // The financial month (cycle month) — on days 1-9 with a 10th-of-month cycle the
-    // expense still belongs to the previous month's record, week 4.
-    const month = getFinMonth(now, cycleStart);
-    const week = getCurrentFinWeek(now, cycleStart);
-    const weekRangeLabel = getWeekRangeLabel(week, cycleStart, now);
-    const todayLabel = getIsraelDateLabel(now);
     const variable = body.expense_type ? body.expense_type === 'variable' : isVariableItem(itemName);
     const categoryKey = findCategoryKey(itemName);
     const categoryLabel = EXPENSE_CATEGORIES.find(c => c.key === categoryKey)?.label || 'שונות';
